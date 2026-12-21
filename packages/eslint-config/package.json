@@ -1,5 +1,0 @@
-{
-  "name": "@securechat/eslint-config",
-  "private": true,
-  "exports": "./index.js"
-}
