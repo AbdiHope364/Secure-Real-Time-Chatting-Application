@@ -7,11 +7,10 @@ A secure and privacy-focused real-time chatting application developed as a Softw
 Managed with `pnpm` workspaces (`pnpm@9.15.4`) and Turborepo (`turbo`).
 
 ```text
-apps/
-  api/                # @securechat/api — Backend API scaffold
+backend/              # @securechat/api — Backend API scaffold
                       # Modules: audit, auth, blocks, conversations, messages,
                       #          privacy, reports, sessions, users
-  web/                # @securechat/web — Web frontend scaffold (Next.js App Router)
+frontend/             # @securechat/web — Web frontend scaffold (Next.js App Router)
                       # Routes: (auth), (main), moderation, privacy-policy, settings
 packages/
   database/           # @securechat/database — Prisma schema, migrations, seed, client
