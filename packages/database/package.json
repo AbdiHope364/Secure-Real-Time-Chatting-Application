@@ -1,0 +1,9 @@
+{
+  "name": "@securechat/database",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate",
+    "migrate": "prisma migrate dev",
+    "seed": "tsx seed/seed.ts"
+  }
+}

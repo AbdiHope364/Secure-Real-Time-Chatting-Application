@@ -1,0 +1,5 @@
+{
+  "name": "@securechat/shared",
+  "private": true,
+  "exports": "./src/index.ts"
+}

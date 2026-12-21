@@ -1,0 +1,5 @@
+name: SBOM
+
+on:
+  push:
+  pull_request:
