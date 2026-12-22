@@ -1,5 +1,0 @@
-name: Semgrep
-
-on:
-  push:
-  pull_request:

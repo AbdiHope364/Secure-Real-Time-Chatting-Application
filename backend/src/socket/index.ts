@@ -1,0 +1,186 @@
+import type { Server as HttpServer } from "node:http";
+import { Server, type Socket } from "socket.io";
+import { z } from "zod";
+import { prisma } from "../config/db.js";
+import { env } from "../config/env.js";
+import { extractBearerToken } from "../middleware/auth.js";
+import { isBlockedBetween } from "../modules/blocks/blocks.routes.js";
+import { verifyAccessToken, type AccessTokenPayload } from "../utils/jwt.js";
+
+const conversationIdSchema = z.object({
+  conversationId: z.string().min(1),
+});
+
+const sendMessageSchema = z.object({
+  conversationId: z.string().min(1),
+  content: z.string().trim().min(1).max(4000),
+});
+
+export interface SocketData {
+  user: AccessTokenPayload;
+}
+
+export interface SocketOptions {
+  corsOrigin?: string;
+}
+
+type AckFn = (response: Record<string, unknown>) => void;
+
+function readHandshakeToken(socket: Socket): string | null {
+  const authToken = socket.handshake.auth?.token;
+  if (typeof authToken === "string" && authToken.length > 0) {
+    return authToken;
+  }
+  return extractBearerToken(socket.handshake.headers.authorization);
+}
+
+export function createSocketServer(httpServer: HttpServer, options: SocketOptions = {}) {
+  const io = new Server(httpServer, {
+    cors: {
+      origin: options.corsOrigin ?? env.corsOrigin,
+      credentials: true,
+    },
+  });
+
+  io.use((socket, next) => {
+    const token = readHandshakeToken(socket);
+    if (!token) {
+      next(new Error("Unauthorized: missing token"));
+      return;
+    }
+
+    try {
+      const user = verifyAccessToken(token);
+      (socket.data as SocketData).user = user;
+      next();
+    } catch {
+      next(new Error("Unauthorized: invalid token"));
+    }
+  });
+
+  io.on("connection", (socket) => {
+    const { user } = socket.data as SocketData;
+    void socket.join(`user:${user.sub}`);
+
+    socket.on("conversation:join", async (payload: unknown, ack?: AckFn) => {
+      const parsed = conversationIdSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: "Invalid conversationId" });
+        return;
+      }
+
+      try {
+        const membership = await prisma.conversationMember.findUnique({
+          where: {
+            conversationId_userId: {
+              conversationId: parsed.data.conversationId,
+              userId: user.sub,
+            },
+          },
+          select: { id: true },
+        });
+
+        if (!membership) {
+          ack?.({ ok: false, error: "Forbidden" });
+          return;
+        }
+
+        await socket.join(`conversation:${parsed.data.conversationId}`);
+        ack?.({ ok: true });
+      } catch (err) {
+        console.error("conversation:join error:", err);
+        ack?.({ ok: false, error: "Internal Server Error" });
+      }
+    });
+
+    socket.on("conversation:leave", (payload: unknown, ack?: AckFn) => {
+      const parsed = conversationIdSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: "Invalid conversationId" });
+        return;
+      }
+      void socket.leave(`conversation:${parsed.data.conversationId}`);
+      ack?.({ ok: true });
+    });
+
+    socket.on("message:send", async (payload: unknown, ack?: AckFn) => {
+      const parsed = sendMessageSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: "Invalid message payload" });
+        return;
+      }
+
+      try {
+        const conversation = await prisma.conversation.findUnique({
+          where: { id: parsed.data.conversationId },
+          select: {
+            id: true,
+            isGroup: true,
+            members: { select: { userId: true } },
+          },
+        });
+
+        if (!conversation || !conversation.members.some((m) => m.userId === user.sub)) {
+          ack?.({ ok: false, error: "Forbidden" });
+          return;
+        }
+
+        if (!conversation.isGroup) {
+          const otherMember = conversation.members.find((m) => m.userId !== user.sub);
+          if (otherMember && (await isBlockedBetween(user.sub, otherMember.userId))) {
+            ack?.({ ok: false, error: "Cannot send message to a blocked user" });
+            return;
+          }
+        }
+
+        const [message] = await prisma.$transaction([
+          prisma.message.create({
+            data: {
+              conversationId: parsed.data.conversationId,
+              senderId: user.sub,
+              content: parsed.data.content,
+            },
+            select: {
+              id: true,
+              conversationId: true,
+              senderId: true,
+              content: true,
+              createdAt: true,
+            },
+          }),
+          prisma.conversation.update({
+            where: { id: parsed.data.conversationId },
+            data: { updatedAt: new Date() },
+            select: { id: true },
+          }),
+        ]);
+
+        io.to(`conversation:${parsed.data.conversationId}`).emit("message:new", message);
+        ack?.({ ok: true, message });
+      } catch (err) {
+        console.error("message:send error:", err);
+        ack?.({ ok: false, error: "Internal Server Error" });
+      }
+    });
+
+    socket.on("typing:start", (payload: unknown) => {
+      const parsed = conversationIdSchema.safeParse(payload);
+      if (!parsed.success) return;
+      socket.to(`conversation:${parsed.data.conversationId}`).emit("typing:start", {
+        conversationId: parsed.data.conversationId,
+        userId: user.sub,
+      });
+    });
+
+    socket.on("typing:stop", (payload: unknown) => {
+      const parsed = conversationIdSchema.safeParse(payload);
+      if (!parsed.success) return;
+      socket.to(`conversation:${parsed.data.conversationId}`).emit("typing:stop", {
+        conversationId: parsed.data.conversationId,
+        userId: user.sub,
+      });
+    });
+  });
+
+  return io;
+}
