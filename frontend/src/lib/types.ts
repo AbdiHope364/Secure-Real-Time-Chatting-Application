@@ -58,3 +58,52 @@ export interface BlockEntry {
   createdAt: string;
   blocked: PublicUser;
 }
+
+export interface SessionEntry {
+  id: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface PrivacyConsent {
+  id: string;
+  policyVersion: string;
+  acceptedAt: string;
+  revokedAt: string | null;
+}
+
+export type ReportStatus = "OPEN" | "REVIEWING" | "RESOLVED" | "DISMISSED";
+
+export interface ReportEntry {
+  id: string;
+  reporterId: string;
+  reportedUserId: string | null;
+  messageId: string | null;
+  reason: string;
+  details: string | null;
+  status: ReportStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+  reporter: PublicUser;
+  reportedUser: PublicUser | null;
+  message: {
+    id: string;
+    conversationId: string;
+    content: string;
+    deletedAt: string | null;
+    createdAt: string;
+  } | null;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorId: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  metadata: unknown;
+  createdAt: string;
+  actor: PublicUser | null;
+}

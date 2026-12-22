@@ -1,12 +1,17 @@
 import { clearStoredTokens, getStoredTokens, setStoredTokens } from "./auth-storage";
 import type {
+  AuditLogEntry,
   AuthResponse,
   AuthTokens,
   AuthUser,
   BlockEntry,
   Conversation,
   Message,
+  PrivacyConsent,
   PublicUser,
+  ReportEntry,
+  ReportStatus,
+  SessionEntry,
 } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -174,4 +179,39 @@ export const api = {
     apiRequest<void>(`/api/messages/${encodeURIComponent(messageId)}`, {
       method: "DELETE",
     }),
+  listSessions: () => apiRequest<{ sessions: SessionEntry[] }>("/api/sessions"),
+  revokeSession: (sessionId: string) =>
+    apiRequest<void>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    }),
+  revokeAllSessions: () => apiRequest<void>("/api/sessions", { method: "DELETE" }),
+  listConsents: () => apiRequest<{ consents: PrivacyConsent[] }>("/api/privacy/consents"),
+  acceptConsent: (policyVersion: string) =>
+    apiRequest<{ consent: PrivacyConsent }>("/api/privacy/consents", {
+      method: "POST",
+      body: JSON.stringify({ policyVersion }),
+    }),
+  exportMyData: () => apiRequest<Record<string, unknown>>("/api/privacy/export"),
+  deleteAccount: () => apiRequest<void>("/api/privacy/account", { method: "DELETE" }),
+  createReport: (payload: {
+    reportedUserId?: string;
+    messageId?: string;
+    reason: string;
+    details?: string;
+  }) =>
+    apiRequest<{ report: ReportEntry }>("/api/reports", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listReports: (status?: ReportStatus) => {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return apiRequest<{ reports: ReportEntry[] }>(`/api/reports${query}`);
+  },
+  updateReportStatus: (reportId: string, status: ReportStatus) =>
+    apiRequest<{ report: ReportEntry }>(`/api/reports/${encodeURIComponent(reportId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
+  listAuditLogs: (limit = 50) =>
+    apiRequest<{ logs: AuditLogEntry[] }>(`/api/audit?limit=${limit}`),
 };

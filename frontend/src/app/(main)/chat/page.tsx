@@ -303,6 +303,22 @@ export default function ChatPage() {
     }
   }
 
+  async function handleReportMessage(msg: Message) {
+    const reason = window.prompt("Reason for reporting this message (min 3 characters):");
+    if (!reason || reason.trim().length < 3) return;
+    setError(null);
+    try {
+      await api.createReport({
+        messageId: msg.id,
+        reportedUserId: msg.senderId,
+        reason: reason.trim(),
+      });
+      setError("Report submitted for moderation review.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to submit report");
+    }
+  }
+
   async function handleLogout() {
     await logout();
     router.push("/login");
@@ -501,6 +517,18 @@ export default function ChatPage() {
                         onClick={() => handleDeleteMessage(msg.id)}
                       >
                         Delete
+                      </button>
+                    </div>
+                  )}
+
+                  {!isOwn && !isDeleted && (
+                    <div className="message-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleReportMessage(msg)}
+                      >
+                        Report
                       </button>
                     </div>
                   )}

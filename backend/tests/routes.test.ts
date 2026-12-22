@@ -44,12 +44,40 @@ describe("REST routes auth & validation", () => {
       ["POST", "/api/conversations/c1/messages"],
       ["PATCH", "/api/messages/m1"],
       ["DELETE", "/api/messages/m1"],
+      ["GET", "/api/sessions"],
+      ["DELETE", "/api/sessions"],
+      ["DELETE", "/api/sessions/s1"],
+      ["GET", "/api/privacy/consents"],
+      ["POST", "/api/privacy/consents"],
+      ["DELETE", "/api/privacy/consents/v1"],
+      ["GET", "/api/privacy/export"],
+      ["DELETE", "/api/privacy/account"],
+      ["POST", "/api/reports"],
+      ["GET", "/api/reports/mine"],
+      ["GET", "/api/reports"],
+      ["PATCH", "/api/reports/r1"],
+      ["GET", "/api/audit"],
     ];
 
     for (const [method, path] of endpoints) {
       const res = await fetch(`${baseUrl}${path}`, { method });
       expect(res.status, `${method} ${path} should return 401`).toBe(401);
     }
+  });
+
+  it("enforces moderator/admin roles on reports queue and audit logs", async () => {
+    const auditAsUser = await fetch(`${baseUrl}/api/audit`, { headers: authHeader });
+    expect(auditAsUser.status).toBe(403);
+
+    const reportsAsUser = await fetch(`${baseUrl}/api/reports`, { headers: authHeader });
+    expect(reportsAsUser.status).toBe(403);
+
+    const updateReportAsUser = await fetch(`${baseUrl}/api/reports/r1`, {
+      method: "PATCH",
+      headers: authHeader,
+      body: JSON.stringify({ status: "RESOLVED" }),
+    });
+    expect(updateReportAsUser.status).toBe(403);
   });
 
   it("validates request bodies before touching the database", async () => {
@@ -100,5 +128,26 @@ describe("REST routes auth & validation", () => {
       body: JSON.stringify({ content: "" }),
     });
     expect(emptyEdit.status).toBe(400);
+
+    const emptyConsent = await fetch(`${baseUrl}/api/privacy/consents`, {
+      method: "POST",
+      headers: authHeader,
+      body: JSON.stringify({ policyVersion: "  " }),
+    });
+    expect(emptyConsent.status).toBe(400);
+
+    const targetlessReport = await fetch(`${baseUrl}/api/reports`, {
+      method: "POST",
+      headers: authHeader,
+      body: JSON.stringify({ reason: "Spam" }),
+    });
+    expect(targetlessReport.status).toBe(400);
+
+    const selfReport = await fetch(`${baseUrl}/api/reports`, {
+      method: "POST",
+      headers: authHeader,
+      body: JSON.stringify({ reportedUserId: "user_1", reason: "Testing" }),
+    });
+    expect(selfReport.status).toBe(400);
   });
 });
