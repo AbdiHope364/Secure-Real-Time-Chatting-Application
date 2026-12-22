@@ -1,8 +1,12 @@
+import http from "node:http";
 import { createApp } from "./app.js";
+import { env } from "./config/env.js";
+import { createSocketServer } from "./socket/index.js";
 
-const port = Number(process.env.PORT) || 4000;
 const app = createApp();
+const httpServer = http.createServer(app);
+createSocketServer(httpServer);
 
-app.listen(port, () => {
-  console.log(`SecureChat API listening on http://localhost:${port}`);
+httpServer.listen(env.port, () => {
+  console.log(`SecureChat API + Socket.IO listening on http://localhost:${env.port}`);
 });
