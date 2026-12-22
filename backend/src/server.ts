@@ -5,7 +5,8 @@ import { createSocketServer } from "./socket/index.js";
 
 const app = createApp();
 const httpServer = http.createServer(app);
-createSocketServer(httpServer);
+const io = createSocketServer(httpServer);
+app.locals.io = io;
 
 httpServer.listen(env.port, () => {
   console.log(`SecureChat API + Socket.IO listening on http://localhost:${env.port}`);

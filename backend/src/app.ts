@@ -2,6 +2,13 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { env } from "./config/env.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { blocksRouter } from "./modules/blocks/blocks.routes.js";
+import { conversationsRouter } from "./modules/conversations/conversations.routes.js";
+import {
+  conversationMessagesRouter,
+  messagesRouter,
+} from "./modules/messages/messages.routes.js";
+import { usersRouter } from "./modules/users/users.routes.js";
 
 export interface AppOptions {
   corsOrigin?: string;
@@ -20,6 +27,11 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.use("/api/auth", authRouter);
+  app.use("/api/users", usersRouter);
+  app.use("/api/blocks", blocksRouter);
+  app.use("/api/conversations", conversationsRouter);
+  app.use("/api/conversations/:conversationId/messages", conversationMessagesRouter);
+  app.use("/api/messages", messagesRouter);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: "Not Found" });

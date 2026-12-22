@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../config/db.js";
 import { env } from "../config/env.js";
 import { extractBearerToken } from "../middleware/auth.js";
+import { isBlockedBetween } from "../modules/blocks/blocks.routes.js";
 import { verifyAccessToken, type AccessTokenPayload } from "../utils/jwt.js";
 
 const conversationIdSchema = z.object({
@@ -110,35 +111,49 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
       }
 
       try {
-        const membership = await prisma.conversationMember.findUnique({
-          where: {
-            conversationId_userId: {
-              conversationId: parsed.data.conversationId,
-              userId: user.sub,
-            },
+        const conversation = await prisma.conversation.findUnique({
+          where: { id: parsed.data.conversationId },
+          select: {
+            id: true,
+            isGroup: true,
+            members: { select: { userId: true } },
           },
-          select: { id: true },
         });
 
-        if (!membership) {
+        if (!conversation || !conversation.members.some((m) => m.userId === user.sub)) {
           ack?.({ ok: false, error: "Forbidden" });
           return;
         }
 
-        const message = await prisma.message.create({
-          data: {
-            conversationId: parsed.data.conversationId,
-            senderId: user.sub,
-            content: parsed.data.content,
-          },
-          select: {
-            id: true,
-            conversationId: true,
-            senderId: true,
-            content: true,
-            createdAt: true,
-          },
-        });
+        if (!conversation.isGroup) {
+          const otherMember = conversation.members.find((m) => m.userId !== user.sub);
+          if (otherMember && (await isBlockedBetween(user.sub, otherMember.userId))) {
+            ack?.({ ok: false, error: "Cannot send message to a blocked user" });
+            return;
+          }
+        }
+
+        const [message] = await prisma.$transaction([
+          prisma.message.create({
+            data: {
+              conversationId: parsed.data.conversationId,
+              senderId: user.sub,
+              content: parsed.data.content,
+            },
+            select: {
+              id: true,
+              conversationId: true,
+              senderId: true,
+              content: true,
+              createdAt: true,
+            },
+          }),
+          prisma.conversation.update({
+            where: { id: parsed.data.conversationId },
+            data: { updatedAt: new Date() },
+            select: { id: true },
+          }),
+        ]);
 
         io.to(`conversation:${parsed.data.conversationId}`).emit("message:new", message);
         ack?.({ ok: true, message });
