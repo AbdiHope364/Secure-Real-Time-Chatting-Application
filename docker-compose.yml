@@ -2,11 +2,11 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: securechat
-      POSTGRES_USER: securechat
-      POSTGRES_PASSWORD: securechat
+      POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env before starting PostgreSQL}"
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env before starting PostgreSQL}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env before starting PostgreSQL}"
     ports:
-      - "5432:5432"
+      - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 

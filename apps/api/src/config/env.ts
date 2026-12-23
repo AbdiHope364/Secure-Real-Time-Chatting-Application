@@ -1,0 +1,37 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import dotenv from "dotenv";
+import { z } from "zod";
+
+const envCandidates = [resolve(process.cwd(), ".env"), resolve(process.cwd(), "../../.env")];
+const envPath = envCandidates.find(existsSync);
+
+if (envPath) {
+  dotenv.config({ path: envPath });
+}
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
+  DATABASE_URL: z
+    .string()
+    .min(1, "DATABASE_URL is required")
+    .url("DATABASE_URL must be a valid PostgreSQL connection URL")
+    .refine((value) => new URL(value).protocol === "postgresql:", {
+      message: "DATABASE_URL must use the postgresql:// protocol",
+    }),
+  APP_ORIGIN: z.string().url("APP_ORIGIN must be a valid URL").default("http://localhost:3000"),
+  TRUST_PROXY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+});
+
+const parsed = schema.safeParse(process.env);
+
+if (!parsed.success) {
+  const details = parsed.error.issues.map((issue) => `- ${issue.message}`).join("\n");
+  throw new Error(`Invalid environment configuration:\n${details}`);
+}
+
+export const env = parsed.data;

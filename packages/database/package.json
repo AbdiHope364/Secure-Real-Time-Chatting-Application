@@ -1,9 +1,29 @@
 {
   "name": "@securechat/database",
   "private": true,
+  "main": "./dist/client.js",
+  "types": "./dist/client.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    }
+  },
   "scripts": {
-    "generate": "prisma generate",
-    "migrate": "prisma migrate dev",
-    "seed": "tsx seed/seed.ts"
+    "generate": "dotenv -e ../../.env -- prisma generate --schema prisma/schema.prisma",
+    "build": "pnpm run generate && tsc",
+    "migrate": "prisma migrate dev --schema prisma/schema.prisma",
+    "seed": "tsx seed/seed.ts",
+    "typecheck": "pnpm run generate && tsc --noEmit"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26",
+    "dotenv-cli": "^8.0.0",
+    "prisma": "6.19.3",
+    "tsx": "^4.20.5",
+    "typescript": "5"
   }
 }
