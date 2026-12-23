@@ -6,3 +6,24 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+model Profile {
+  userId     String  @id
+  bio        String? @db.VarChar(160)
+  avatarFile String?
+}
+
+enum Audience {
+  EVERYONE
+  CONTACTS
+  NOBODY
+}
+
+model PrivacySetting {
+  userId            String   @id
+  profileVisibility Audience @default(CONTACTS)
+  readReceipts      Boolean  @default(false)
+  onlineVisibility  Audience @default(NOBODY)
+  lastSeen          Audience @default(NOBODY)
+  messageRequests   Audience @default(EVERYONE)
+  searchableByName  Boolean  @default(false)
+}
