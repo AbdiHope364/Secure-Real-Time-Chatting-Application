@@ -13,11 +13,14 @@ type UserRecord = {
     privacy: { profileVisibility: Audience } | null;
 };
 
+type ActiveUserWhere = { id: string; accountStatus: 'ACTIVE' };
+
 const include = { profile: true, privacy: true };
 
 type UserStore = {
     user: {
         findUnique(args: { where: { id: string }; include: typeof include }): Promise<UserRecord | null>;
+        findFirst(args: { where: ActiveUserWhere; include: typeof include }): Promise<UserRecord | null>;
         update(args: { where: { id: string }; data: object; include: typeof include }): Promise<UserRecord>;
     };
 };
@@ -63,7 +66,7 @@ export function usersRouter(db: UserStore, blockedIds: (userId: string) => Promi
         const userId = req.auth!.userId;
         const id = String(req.params.id);
         const hidden = await blockedIds(userId);
-        const user = hidden.includes(id) ? null : await db.user.findUnique({ where: { id }, include });
+        const user = hidden.includes(id) ? null : await db.user.findFirst({ where: { id, accountStatus: 'ACTIVE' }, include });
         if (!user) {
             res.sendStatus(404);
             return;

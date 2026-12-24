@@ -1,5 +1,6 @@
 import { AccountStatus, Prisma, type PrismaClient } from "@prisma/client";
 import { env } from "../../config/env";
+import { type AccountDeletionNotificationDelivery, UnconfiguredAccountDeletionNotificationDelivery } from "./account-deletion-notification.delivery";
 import { hashPassword, verifyPassword } from "./password.service";
 import { type PasswordResetDelivery, UnconfiguredPasswordResetDelivery } from "./password-reset.delivery";
 import { createSessionToken, hashToken } from "./session-token.service";
@@ -63,6 +64,7 @@ export class AuthService {
   constructor(
     private readonly db: PrismaClient,
     private readonly passwordResetDelivery: PasswordResetDelivery = new UnconfiguredPasswordResetDelivery(),
+    private readonly accountDeletionNotificationDelivery: AccountDeletionNotificationDelivery = new UnconfiguredAccountDeletionNotificationDelivery(),
   ) {}
 
   async register(input: RegistrationInput) {
@@ -245,7 +247,7 @@ export class AuthService {
   async requestAccountDeletion(userId: string, currentPassword: string): Promise<boolean> {
     const user = await this.db.user.findUnique({
       where: { id: userId },
-      select: { passwordHash: true, accountStatus: true },
+      select: { passwordHash: true, accountStatus: true, email: true },
     });
     if (!user || user.accountStatus !== AccountStatus.ACTIVE || !(await verifyPassword(user.passwordHash, currentPassword))) {
       throw new InvalidCurrentPasswordError();
@@ -253,10 +255,10 @@ export class AuthService {
 
     const requestedAt = new Date();
     const deletionDueAt = new Date(requestedAt.getTime() + ACCOUNT_DELETION_WAIT_DAYS * 24 * 60 * 60 * 1000);
-    return this.db.$transaction(async (tx) => {
+    const requested = await this.db.$transaction(async (tx) => {
       const account = await tx.user.updateMany({
         where: { id: userId, accountStatus: AccountStatus.ACTIVE, passwordHash: user.passwordHash },
-        data: { accountStatus: AccountStatus.PENDING_DELETION, deletionRequestedAt: requestedAt, deletionDueAt, deletionFinalizationStartedAt: null },
+        data: { accountStatus: AccountStatus.PENDING_DELETION, deletionRequestedAt: requestedAt, deletionDueAt, deletionFinalizationStartedAt: null, deletionFinalizationClaimId: null },
       });
       if (account.count !== 1) return false;
 
@@ -264,12 +266,18 @@ export class AuthService {
       await tx.passwordResetToken.updateMany({ where: { userId, consumedAt: null }, data: { consumedAt: requestedAt } });
       return true;
     });
+    if (requested) {
+      await this.deliverAccountDeletionNotification(() =>
+        this.accountDeletionNotificationDelivery.deliverDeletionRequested({ email: user.email, deletionDueAt }),
+      );
+    }
+    return requested;
   }
 
   async cancelAccountDeletion(email: string, password: string): Promise<boolean> {
     const user = await this.db.user.findUnique({
       where: { emailNormalized: normalizeIdentifier(email) },
-      select: { id: true, passwordHash: true, accountStatus: true, deletionDueAt: true },
+      select: { id: true, email: true, passwordHash: true, accountStatus: true, deletionDueAt: true },
     });
     const passwordMatches = user
       ? await verifyPassword(user.passwordHash, password)
@@ -284,9 +292,23 @@ export class AuthService {
         accountStatus: AccountStatus.PENDING_DELETION,
         deletionDueAt: { gt: new Date() },
       },
-      data: { accountStatus: AccountStatus.ACTIVE, deletionRequestedAt: null, deletionDueAt: null, deletionFinalizationStartedAt: null },
+      data: { accountStatus: AccountStatus.ACTIVE, deletionRequestedAt: null, deletionDueAt: null, deletionFinalizationStartedAt: null, deletionFinalizationClaimId: null },
     });
-    return reactivated.count === 1;
+    if (reactivated.count === 1) {
+      await this.deliverAccountDeletionNotification(() => this.accountDeletionNotificationDelivery.deliverDeletionCancelled({ email: user.email }));
+      return true;
+    }
+    return false;
+  }
+
+  private async deliverAccountDeletionNotification(deliver: () => Promise<void>): Promise<void> {
+    try {
+      await deliver();
+    } catch {
+      // State changes are already committed. Do not disclose account details
+      // or claim delivery succeeded when the mail provider rejects a message.
+      console.error("SECURITY: account deletion notification delivery failed");
+    }
   }
 
   private async consumeUndeliveredPasswordResetToken(resetId: string): Promise<void> {

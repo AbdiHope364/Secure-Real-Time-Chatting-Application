@@ -13,7 +13,7 @@ const sections = [
     },
     {
         title: 'Keeping and deleting data',
-        text: 'You may request account deletion after confirming your current password. Your account is deactivated immediately and can be cancelled for 14 days by confirming your email and password; cancellation does not restore earlier sessions. After 14 days, we delete personal account records and avatars, release your email address, and reserve your username for 90 days. Shared messages are preserved and will be shown as from “Deleted user” when messaging is implemented. Pseudonymized audit records are retained for 12 months, and reports follow the moderation-retention policy.',
+        text: 'You may request account deletion after confirming your current password. Your account is deactivated immediately and can be cancelled for 14 days by confirming your email and password; cancellation does not restore earlier sessions. After the waiting period, the account-deletion process removes personal account records and avatars, releases your email address, and reserves your username for 90 days. Message anonymization, report retention, and audit-record retention will be described when those features are implemented.',
     },
     {
         title: 'Your choices',

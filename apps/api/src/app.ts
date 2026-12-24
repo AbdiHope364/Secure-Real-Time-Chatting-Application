@@ -22,14 +22,17 @@ function createAuthService() {
     return new AuthService(prisma);
   }
 
+  const delivery = new GmailPasswordResetDelivery({
+    smtpUser: env.GMAIL_SMTP_USER,
+    smtpAppPassword: env.GMAIL_SMTP_APP_PASSWORD,
+    fromAddress: env.GMAIL_FROM_ADDRESS,
+    passwordResetUrl: env.PASSWORD_RESET_URL,
+  });
+
   return new AuthService(
     prisma,
-    new GmailPasswordResetDelivery({
-      smtpUser: env.GMAIL_SMTP_USER,
-      smtpAppPassword: env.GMAIL_SMTP_APP_PASSWORD,
-      fromAddress: env.GMAIL_FROM_ADDRESS,
-      passwordResetUrl: env.PASSWORD_RESET_URL,
-    }),
+    delivery,
+    delivery,
   );
 }
 

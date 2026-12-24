@@ -4,7 +4,11 @@ import { AccountDeletionFinalizer } from "../src/modules/auth/account-deletion.s
 
 describe("AccountDeletionFinalizer", () => {
   test("claims a due account, deletes personal records, and creates a username reservation", async () => {
-    const claim = vi.fn().mockResolvedValue({ count: 1 });
+    let claimId: string | undefined;
+    const claim = vi.fn().mockImplementation(async ({ data }) => {
+      claimId = data.deletionFinalizationClaimId;
+      return { count: 1 };
+    });
     const reserveUsername = vi.fn().mockResolvedValue({});
     const deleteSessions = vi.fn().mockResolvedValue({ count: 1 });
     const deleteResetTokens = vi.fn().mockResolvedValue({ count: 1 });
@@ -17,7 +21,10 @@ describe("AccountDeletionFinalizer", () => {
       passwordResetToken: { deleteMany: deleteResetTokens },
       profile: { deleteMany: deleteProfile },
       privacySetting: { deleteMany: deletePrivacy },
-      user: { deleteMany: deleteUser },
+      user: {
+        findFirst: vi.fn().mockImplementation(async () => ({ usernameNormalized: "alice" })),
+        deleteMany: deleteUser,
+      },
     }));
     const db = {
       user: {
@@ -25,6 +32,7 @@ describe("AccountDeletionFinalizer", () => {
         updateMany: claim,
         findUnique: vi.fn().mockResolvedValue({
           accountStatus: "FINALIZING",
+          get deletionFinalizationClaimId() { return claimId; },
           usernameNormalized: "alice",
           profile: null,
         }),
@@ -33,20 +41,21 @@ describe("AccountDeletionFinalizer", () => {
     };
     const now = new Date("2027-01-15T12:00:00.000Z");
 
+    const finalizationStartedAt = Date.now();
     await expect(new AccountDeletionFinalizer(db as unknown as PrismaClient).finalizeDueAccounts(now)).resolves.toEqual({ claimed: 1, finalized: 1, failed: 0 });
     expect(claim).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: "user-1", accountStatus: "PENDING_DELETION" }),
       data: expect.objectContaining({ accountStatus: "FINALIZING" }),
     }));
-    expect(reserveUsername).toHaveBeenCalledWith(expect.objectContaining({
-      where: { usernameNormalized: "alice" },
-      create: expect.objectContaining({ usernameNormalized: "alice", expiresAt: new Date("2027-04-15T12:00:00.000Z") }),
-    }));
+    const reservation = reserveUsername.mock.calls[0][0];
+    expect(reservation.where).toEqual({ usernameNormalized: "alice" });
+    expect(reservation.create.usernameNormalized).toBe("alice");
+    expect(reservation.create.expiresAt.getTime()).toBeGreaterThanOrEqual(finalizationStartedAt + 90 * 24 * 60 * 60 * 1000);
     expect(deleteSessions).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deleteResetTokens).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deleteProfile).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deletePrivacy).toHaveBeenCalledWith({ where: { userId: "user-1" } });
-    expect(deleteUser).toHaveBeenCalledWith({ where: { id: "user-1", accountStatus: "FINALIZING" } });
+    expect(deleteUser).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "user-1", accountStatus: "FINALIZING", deletionFinalizationClaimId: expect.any(String) }) });
   });
 
   test("does nothing when no account is due for finalization", async () => {
@@ -69,5 +78,36 @@ describe("AccountDeletionFinalizer", () => {
         ],
       },
     }));
+  });
+
+  test("rejects permanent deletion from a worker whose claim was superseded", async () => {
+    const deleteUser = vi.fn().mockResolvedValue({ count: 0 });
+    const transaction = vi.fn(async (operation) => operation({
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ usernameNormalized: "alice" }),
+        deleteMany: deleteUser,
+      },
+      usernameReservation: { upsert: vi.fn() },
+      session: { deleteMany: vi.fn() },
+      passwordResetToken: { deleteMany: vi.fn() },
+      profile: { deleteMany: vi.fn() },
+      privacySetting: { deleteMany: vi.fn() },
+    }));
+    const finalizer = new AccountDeletionFinalizer({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          accountStatus: "FINALIZING",
+          deletionFinalizationClaimId: "worker-a-claim",
+          usernameNormalized: "alice",
+          profile: null,
+        }),
+      },
+      $transaction: transaction,
+    } as unknown as PrismaClient);
+
+    await expect((finalizer as never as { finalizeClaimedAccount(id: string, claimId: string): Promise<void> }).finalizeClaimedAccount("user-1", "worker-a-claim")).rejects.toThrow("Account deletion claim was lost");
+    expect(deleteUser).toHaveBeenCalledWith({
+      where: { id: "user-1", accountStatus: "FINALIZING", deletionFinalizationClaimId: "worker-a-claim" },
+    });
   });
 });

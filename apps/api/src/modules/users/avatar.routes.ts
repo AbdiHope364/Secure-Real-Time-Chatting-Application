@@ -7,6 +7,9 @@ import { canView, type Audience } from '../privacy/privacy.service';
 import { AVATAR_DIR, deleteAvatarFile, saveAvatar, upload } from './avatar.service';
 
 type AvatarStore = {
+    user: {
+        findFirst(args: { where: { id: string; accountStatus: 'ACTIVE' }; select: { id: true } }): Promise<{ id: string } | null>;
+    };
     profile: {
         findUnique(args: { where: { userId: string } }): Promise<{ avatarFile: string | null } | null>;
         upsert(args: {
@@ -74,10 +77,15 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
         const viewerId = req.auth!.userId;
         const ownerId = String(req.params.id);
         const hidden = await blockedIds(viewerId);
+        const owner = hidden.includes(ownerId) ? null : await db.user.findFirst({ where: { id: ownerId, accountStatus: 'ACTIVE' }, select: { id: true } });
+        if (!owner) {
+            res.sendStatus(404);
+            return;
+        }
         const settings = await db.privacySetting.findUnique({ where: { userId: ownerId } });
         const audience = settings?.profileVisibility ?? 'CONTACTS';
         const profile = await db.profile.findUnique({ where: { userId: ownerId } });
-        if (hidden.includes(ownerId) || !canView(audience, ownerId === viewerId) || !profile?.avatarFile) {
+        if (!canView(audience, ownerId === viewerId) || !profile?.avatarFile) {
             res.sendStatus(404);
             return;
         }

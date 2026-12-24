@@ -143,6 +143,24 @@ describe("Gmail password-reset delivery", () => {
     } as never);
     await expect(delivery.deliver({ email: "alice@example.com", token: "reset-token_-", expiresAt: new Date() })).rejects.toThrow("SMTP unavailable");
   });
+
+  test("sends deletion and cancellation notifications without credentials or authentication secrets", async () => {
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "message-1" });
+    const delivery = new GmailPasswordResetDelivery(config, { sendMail } as never);
+    await delivery.deliverDeletionRequested({ email: "alice@example.com", deletionDueAt: new Date("2027-01-15T00:00:00.000Z") });
+    await delivery.deliverDeletionCancelled({ email: "alice@example.com" });
+
+    expect(sendMail).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      to: "alice@example.com",
+      subject: "Your SecureChat account deletion request",
+      text: expect.stringContaining("15 Jan 2027"),
+    }));
+    expect(sendMail).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      to: "alice@example.com",
+      subject: "Your SecureChat account deletion was cancelled",
+    }));
+    expect(JSON.stringify(sendMail.mock.calls)).not.toContain(config.smtpAppPassword);
+  });
 });
 
 describe("Gmail environment validation", () => {
@@ -363,14 +381,18 @@ describe("AuthService", () => {
     const updateAccount = vi.fn().mockResolvedValue({ count: 1 });
     const revokeSessions = vi.fn().mockResolvedValue({ count: 2 });
     const consumeResets = vi.fn().mockResolvedValue({ count: 1 });
+    const deliverDeletionRequested = vi.fn().mockResolvedValue(undefined);
     const service = new AuthService({
-      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash, accountStatus: "ACTIVE" }) },
+      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash, accountStatus: "ACTIVE", email: "alice@example.com" }) },
       $transaction: vi.fn(async (operation) => operation({
         user: { updateMany: updateAccount },
         session: { updateMany: revokeSessions },
         passwordResetToken: { updateMany: consumeResets },
       })),
-    } as unknown as PrismaClient);
+    } as unknown as PrismaClient, undefined, {
+      deliverDeletionRequested,
+      deliverDeletionCancelled: vi.fn(),
+    });
 
     await expect(service.requestAccountDeletion("user-1", "correct horse battery staple")).resolves.toBe(true);
     expect(updateAccount).toHaveBeenCalledWith(expect.objectContaining({
@@ -379,6 +401,32 @@ describe("AuthService", () => {
     }));
     expect(revokeSessions).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", revokedAt: null } }));
     expect(consumeResets).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", consumedAt: null } }));
+    expect(deliverDeletionRequested).toHaveBeenCalledWith(expect.objectContaining({ email: "alice@example.com", deletionDueAt: expect.any(Date) }));
+  });
+
+  test("keeps a committed deletion request when its notification delivery fails", async () => {
+    const passwordHash = await hashPassword("correct horse battery staple");
+    const updateAccount = vi.fn().mockResolvedValue({ count: 1 });
+    const securityLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const service = new AuthService({
+      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash, accountStatus: "ACTIVE", email: "alice@example.com" }) },
+      $transaction: vi.fn(async (operation) => operation({
+        user: { updateMany: updateAccount },
+        session: { updateMany: vi.fn() },
+        passwordResetToken: { updateMany: vi.fn() },
+      })),
+    } as unknown as PrismaClient, undefined, {
+      deliverDeletionRequested: vi.fn().mockRejectedValue(new Error("SMTP unavailable")),
+      deliverDeletionCancelled: vi.fn(),
+    });
+
+    try {
+      await expect(service.requestAccountDeletion("user-1", "correct horse battery staple")).resolves.toBe(true);
+      expect(updateAccount).toHaveBeenCalledOnce();
+      expect(securityLog).toHaveBeenCalledWith("SECURITY: account deletion notification delivery failed");
+    } finally {
+      securityLog.mockRestore();
+    }
   });
 
   test("rejects pending-deletion accounts across authentication and reset issuance", async () => {
@@ -401,23 +449,29 @@ describe("AuthService", () => {
   test("reactivates only an eligible pending account without restoring sessions or reset tokens", async () => {
     const passwordHash = await hashPassword("correct horse battery staple");
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const deliverDeletionCancelled = vi.fn().mockResolvedValue(undefined);
     const service = new AuthService({
       user: {
         findUnique: vi.fn().mockResolvedValue({
           id: "user-1",
+          email: "alice@example.com",
           passwordHash,
           accountStatus: "PENDING_DELETION",
           deletionDueAt: new Date(Date.now() + 60_000),
         }),
         updateMany,
       },
-    } as unknown as PrismaClient);
+    } as unknown as PrismaClient, undefined, {
+      deliverDeletionRequested: vi.fn(),
+      deliverDeletionCancelled,
+    });
 
     await expect(service.cancelAccountDeletion("alice@example.com", "correct horse battery staple")).resolves.toBe(true);
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: "user-1", accountStatus: "PENDING_DELETION" }),
       data: expect.objectContaining({ accountStatus: "ACTIVE", deletionRequestedAt: null, deletionDueAt: null }),
     }));
+    expect(deliverDeletionCancelled).toHaveBeenCalledWith({ email: "alice@example.com" });
   });
 
   test("rejects expired, consumed, and concurrent reset-token confirmation", async () => {
@@ -744,7 +798,7 @@ describe("existing module authentication integration", () => {
     const auth = authStub();
     const noBlockedIds = async () => [];
     const userStore = {
-      user: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+      user: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), findMany: vi.fn() },
       profile: { findUnique: vi.fn(), upsert: vi.fn() },
       privacySetting: { findUnique: vi.fn(), upsert: vi.fn() },
     };
@@ -777,7 +831,7 @@ describe("existing module authentication integration", () => {
     const privacyUpsert = vi.fn();
     const noBlockedIds = async () => [];
     const userStore = {
-      user: { findUnique, update },
+      user: { findUnique, findFirst: vi.fn(), update },
       profile: { findUnique: vi.fn(), upsert: vi.fn() },
       privacySetting: { findUnique: privacyFind, upsert: privacyUpsert },
     };
@@ -817,7 +871,7 @@ describe("existing module authentication integration", () => {
     const findMany = vi.fn().mockResolvedValue([]);
     const findUnique = vi.fn();
     const db = {
-      user: { findMany, findUnique, update: vi.fn() },
+      user: { findMany, findUnique, findFirst: vi.fn(), update: vi.fn() },
       profile: { findUnique: vi.fn(), upsert: vi.fn() },
       privacySetting: { findUnique: vi.fn(), upsert: vi.fn() },
     };
@@ -826,6 +880,33 @@ describe("existing module authentication integration", () => {
       expect(response.status).toBe(200);
       expect(findMany).toHaveBeenCalledOnce();
       expect(findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  test("does not expose pending-deletion users through profile lookup, search, or avatars", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "viewer-1", username: "viewer", expiresAt: new Date(Date.now() + 60_000) });
+    const findFirst = vi.fn().mockResolvedValue(null);
+    const findMany = vi.fn().mockResolvedValue([]);
+    const profileFind = vi.fn();
+    const userStore = {
+      user: { findUnique: vi.fn(), findFirst, findMany, update: vi.fn() },
+      profile: { findUnique: profileFind, upsert: vi.fn() },
+      privacySetting: { findUnique: vi.fn(), upsert: vi.fn() },
+    };
+    const noBlockedIds = async () => [];
+
+    await withRouter(usersRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/pending-user`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } })).status).toBe(404);
+      expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "pending-user", accountStatus: "ACTIVE" } }));
+    });
+    await withRouter(searchRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/search?q=alice`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } })).status).toBe(200);
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ accountStatus: "ACTIVE" }) }));
+    });
+    await withRouter(avatarRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/pending-user/avatar`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } })).status).toBe(404);
+      expect(profileFind).not.toHaveBeenCalled();
     });
   });
 });
