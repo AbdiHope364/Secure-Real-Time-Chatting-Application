@@ -93,7 +93,7 @@ export function authRouter(authService: AuthService) {
   router.post("/logout", requireSameOrigin, authenticate(authService), async (req: Request, res, next) => {
     try {
       const token = readSessionToken(req.headers.cookie);
-      if (token) await authService.revokeSession(decodeURIComponent(token));
+      if (token) await authService.revokeSession(token);
       clearSessionCookie(res);
       res.sendStatus(204);
     } catch (error) {

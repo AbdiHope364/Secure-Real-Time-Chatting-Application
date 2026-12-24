@@ -316,6 +316,20 @@ describe("auth HTTP routes", () => {
     });
   });
 
+  test("does not double-decode a valid percent-encoded session cookie on logout", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    auth.revokeSession.mockResolvedValue(true);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const logout = await request(baseUrl, "/api/auth/logout", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=%2525` },
+      });
+      expect(logout.status).toBe(204);
+      expect(auth.revokeSession).toHaveBeenCalledWith("%25");
+    });
+  });
+
   test("rate limits repeated login attempts", async () => {
     const auth = authStub();
     auth.authenticate.mockResolvedValue(null);

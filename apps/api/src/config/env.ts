@@ -38,9 +38,9 @@ const schema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 31).default(24 * 7),
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(24 * 60).default(30),
   TRUST_PROXY: z
-    .enum(["true", "false"])
+    .enum(["false", "1"])
     .default("false")
-    .transform((value) => value === "true"),
+    .transform((value) => (value === "1" ? 1 : false)),
 });
 
 const parsed = schema.safeParse(process.env);
