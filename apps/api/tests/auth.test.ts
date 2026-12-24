@@ -4,7 +4,7 @@ import express, { type Express, type Router } from "express";
 import nodemailer from "nodemailer";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
-import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, AuthService } from "../src/modules/auth/auth.service";
+import { AccountNotActiveError, DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, UsernameReservedError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
 import { buildPasswordResetUrl, createGmailSmtpTransport, GmailPasswordResetDelivery } from "../src/modules/auth/gmail-password-reset.delivery";
@@ -25,6 +25,8 @@ type Stub = {
   changePassword: ReturnType<typeof vi.fn>;
   requestPasswordReset: ReturnType<typeof vi.fn>;
   confirmPasswordReset: ReturnType<typeof vi.fn>;
+  requestAccountDeletion: ReturnType<typeof vi.fn>;
+  cancelAccountDeletion: ReturnType<typeof vi.fn>;
 };
 
 function authStub(): Stub {
@@ -39,6 +41,8 @@ function authStub(): Stub {
     changePassword: vi.fn(),
     requestPasswordReset: vi.fn(),
     confirmPasswordReset: vi.fn(),
+    requestAccountDeletion: vi.fn(),
+    cancelAccountDeletion: vi.fn(),
   };
 }
 
@@ -183,7 +187,11 @@ describe("AuthService", () => {
       email: data.email,
       createdAt: new Date(),
     }));
-    const service = new AuthService({ user: { create } } as unknown as PrismaClient);
+    const transaction = vi.fn(async (operation) => operation({
+      usernameReservation: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn() },
+      user: { create },
+    }));
+    const service = new AuthService({ $transaction: transaction } as unknown as PrismaClient);
 
     await service.register({
       fullName: "  Alice Example  ",
@@ -199,6 +207,28 @@ describe("AuthService", () => {
     expect(data.passwordHash).not.toContain("correct horse battery staple");
     expect(data.profile).toEqual({ create: {} });
     expect(data.privacy).toEqual({ create: {} });
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+  });
+
+  test("rejects an unexpired username reservation before creating an account", async () => {
+    const create = vi.fn();
+    const service = new AuthService({
+      $transaction: vi.fn(async (operation) => operation({
+        usernameReservation: {
+          findUnique: vi.fn().mockResolvedValue({ expiresAt: new Date(Date.now() + 60_000) }),
+          delete: vi.fn(),
+        },
+        user: { create },
+      })),
+    } as unknown as PrismaClient);
+
+    await expect(service.register({
+      fullName: "Alice Example",
+      username: "Alice_1",
+      email: "alice@example.com",
+      password: "correct horse battery staple",
+    })).rejects.toBeInstanceOf(UsernameReservedError);
+    expect(create).not.toHaveBeenCalled();
   });
 
   test("rejects revoked and expired sessions and accepts an active session", async () => {
@@ -212,7 +242,7 @@ describe("AuthService", () => {
       revokedAt: null,
       expiresAt: new Date(Date.now() + 60_000),
       lastSeenAt: new Date(),
-      user: { id: "user-1", username: "alice" },
+      user: { id: "user-1", username: "alice", accountStatus: "ACTIVE" },
     });
     await expect(service.validateSession(token)).resolves.toMatchObject({ sessionId: "session-1", userId: "user-1" });
 
@@ -241,12 +271,12 @@ describe("AuthService", () => {
     const revokeSessions = vi.fn().mockResolvedValue({ count: 2 });
     const transaction = vi.fn(async (operation) => operation({ user: { updateMany: updateUser }, session: { updateMany: revokeSessions } }));
     const service = new AuthService({
-      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash: oldHash }) },
+      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash: oldHash, accountStatus: "ACTIVE" }) },
       $transaction: transaction,
     } as unknown as PrismaClient);
 
     await service.changePassword("user-1", "correct horse battery staple", "new correct horse battery staple");
-    expect(updateUser).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "user-1", passwordHash: oldHash } }));
+    expect(updateUser).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "user-1", passwordHash: oldHash, accountStatus: "ACTIVE" }) }));
     expect(revokeSessions).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", revokedAt: null } }));
   });
 
@@ -256,7 +286,7 @@ describe("AuthService", () => {
     const transaction = vi.fn(async (operation) => operation({ passwordResetToken: { updateMany, create } }));
     const deliver = vi.fn().mockResolvedValue(undefined);
     const service = new AuthService(
-      { user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) }, $transaction: transaction } as unknown as PrismaClient,
+      { user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com", accountStatus: "ACTIVE" }) }, $transaction: transaction } as unknown as PrismaClient,
       { deliver },
     );
 
@@ -287,7 +317,7 @@ describe("AuthService", () => {
     const invalidate = vi.fn().mockResolvedValue({ count: 1 });
     const service = new AuthService(
       {
-        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) },
+        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com", accountStatus: "ACTIVE" }) },
         $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { updateMany: vi.fn(), create } })),
         passwordResetToken: { updateMany: invalidate },
       } as unknown as PrismaClient,
@@ -302,7 +332,7 @@ describe("AuthService", () => {
     const invalidate = vi.fn().mockRejectedValueOnce(new Error("database temporarily unavailable")).mockResolvedValueOnce({ count: 1 });
     const service = new AuthService(
       {
-        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) },
+        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com", accountStatus: "ACTIVE" }) },
         $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { updateMany: vi.fn(), create: vi.fn().mockResolvedValue({ id: "reset-1" }) } })),
         passwordResetToken: { updateMany: invalidate },
       } as unknown as PrismaClient,
@@ -317,7 +347,7 @@ describe("AuthService", () => {
     const invalidate = vi.fn().mockRejectedValue(new Error("database unavailable"));
     const service = new AuthService(
       {
-        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) },
+        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com", accountStatus: "ACTIVE" }) },
         $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { updateMany: vi.fn(), create: vi.fn().mockResolvedValue({ id: "reset-1" }) } })),
         passwordResetToken: { updateMany: invalidate },
       } as unknown as PrismaClient,
@@ -326,6 +356,68 @@ describe("AuthService", () => {
 
     await expect(service.requestPasswordReset("alice@example.com")).rejects.toBeInstanceOf(PasswordResetInvalidationError);
     expect(invalidate).toHaveBeenCalledTimes(3);
+  });
+
+  test("deactivates an account, revokes sessions, and consumes reset tokens after password reauthentication", async () => {
+    const passwordHash = await hashPassword("correct horse battery staple");
+    const updateAccount = vi.fn().mockResolvedValue({ count: 1 });
+    const revokeSessions = vi.fn().mockResolvedValue({ count: 2 });
+    const consumeResets = vi.fn().mockResolvedValue({ count: 1 });
+    const service = new AuthService({
+      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash, accountStatus: "ACTIVE" }) },
+      $transaction: vi.fn(async (operation) => operation({
+        user: { updateMany: updateAccount },
+        session: { updateMany: revokeSessions },
+        passwordResetToken: { updateMany: consumeResets },
+      })),
+    } as unknown as PrismaClient);
+
+    await expect(service.requestAccountDeletion("user-1", "correct horse battery staple")).resolves.toBe(true);
+    expect(updateAccount).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "user-1", accountStatus: "ACTIVE" }),
+      data: expect.objectContaining({ accountStatus: "PENDING_DELETION" }),
+    }));
+    expect(revokeSessions).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", revokedAt: null } }));
+    expect(consumeResets).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", consumedAt: null } }));
+  });
+
+  test("rejects pending-deletion accounts across authentication and reset issuance", async () => {
+    const passwordHash = await hashPassword("correct horse battery staple");
+    const findUnique = vi.fn()
+      .mockResolvedValueOnce({ passwordHash, accountStatus: "PENDING_DELETION" })
+      .mockResolvedValueOnce({ accountStatus: "PENDING_DELETION" })
+      .mockResolvedValueOnce({ id: "user-1", email: "alice@example.com", accountStatus: "PENDING_DELETION" });
+    const transaction = vi.fn();
+    const deliver = vi.fn();
+    const service = new AuthService({ user: { findUnique }, $transaction: transaction } as unknown as PrismaClient, { deliver });
+
+    await expect(service.authenticate("alice@example.com", "correct horse battery staple")).resolves.toBeNull();
+    await expect(service.createSession("user-1")).rejects.toBeInstanceOf(AccountNotActiveError);
+    await service.requestPasswordReset("alice@example.com");
+    expect(transaction).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  test("reactivates only an eligible pending account without restoring sessions or reset tokens", async () => {
+    const passwordHash = await hashPassword("correct horse battery staple");
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const service = new AuthService({
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "user-1",
+          passwordHash,
+          accountStatus: "PENDING_DELETION",
+          deletionDueAt: new Date(Date.now() + 60_000),
+        }),
+        updateMany,
+      },
+    } as unknown as PrismaClient);
+
+    await expect(service.cancelAccountDeletion("alice@example.com", "correct horse battery staple")).resolves.toBe(true);
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "user-1", accountStatus: "PENDING_DELETION" }),
+      data: expect.objectContaining({ accountStatus: "ACTIVE", deletionRequestedAt: null, deletionDueAt: null }),
+    }));
   });
 
   test("rejects expired, consumed, and concurrent reset-token confirmation", async () => {
@@ -535,6 +627,42 @@ describe("auth HTTP routes", () => {
       expect(success.status).toBe(204);
       expect(auth.changePassword).toHaveBeenCalledWith("user-1", "correct horse battery staple", "new correct horse battery staple");
       expect(success.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+    });
+  });
+
+  test("requires an authenticated current-password confirmation to request account deletion and clears the cookie", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    auth.requestAccountDeletion.mockResolvedValue(true);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const unauthenticated = await request(baseUrl, "/api/auth/account-deletion/request", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword: "correct horse battery staple" }),
+      });
+      expect(unauthenticated.status).toBe(401);
+
+      const response = await request(baseUrl, "/api/auth/account-deletion/request", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ currentPassword: "correct horse battery staple" }),
+      });
+      expect(response.status).toBe(204);
+      expect(auth.requestAccountDeletion).toHaveBeenCalledWith("user-1", "correct horse battery staple");
+      expect(response.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+    });
+  });
+
+  test("cancels deletion through the dedicated credential flow without creating a session", async () => {
+    const auth = authStub();
+    auth.cancelAccountDeletion.mockResolvedValue(true);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const response = await request(baseUrl, "/api/auth/account-deletion/cancel", {
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com", password: "correct horse battery staple", confirmCancellation: true }),
+      });
+      expect(response.status).toBe(202);
+      expect(auth.cancelAccountDeletion).toHaveBeenCalledWith("alice@example.com", "correct horse battery staple");
+      expect(response.headers.get("set-cookie")).toBeNull();
     });
   });
 

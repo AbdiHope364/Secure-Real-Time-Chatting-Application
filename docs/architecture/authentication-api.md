@@ -47,3 +47,11 @@ Future Socket.IO handshake authentication must call the same `AuthService.valida
 ## Reset delivery
 
 Password-reset delivery uses Gmail SMTP over TLS (`smtp.gmail.com:465`) when `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD`, and `GMAIL_FROM_ADDRESS` are configured. The SMTP user and sender address must match after normalization. The reset link is built from `PASSWORD_RESET_URL` and the raw token only at delivery time; it must never be logged or stored. If SMTP delivery fails, the API retries token consumption three times; an unconfirmed invalidation emits a security-critical operational log while retaining the generic reset-request response. SMTP acceptance is not proof of inbox delivery, and a durable queued-delivery state machine would be required for stronger end-to-end delivery guarantees. In production, Gmail settings and an HTTPS reset URL are required at startup.
+
+## Account deletion
+
+`POST /api/auth/account-deletion/request` requires an authenticated same-origin request and the current password. It immediately deactivates the account, revokes all sessions, consumes reset tokens, and clears the browser cookie. The account remains pending for 14 days.
+
+`POST /api/auth/account-deletion/cancel` is a cancellation-only same-origin credential flow (`email`, `password`, `confirmCancellation: true`). It creates no session; a normal login is required after a successful cancellation. Pending accounts cannot log in, use reset tokens, receive new reset tokens, or use protected routes.
+
+`pnpm --filter @securechat/api run finalize-account-deletions` is intended for a deployment-managed scheduled job. It claims due accounts in PostgreSQL, deletes personal account records and avatars, releases email addresses, and reserves normalized usernames for 90 days. It is idempotent across retries but does not implement message anonymization, report retention, or audit retention because those data models are not present.

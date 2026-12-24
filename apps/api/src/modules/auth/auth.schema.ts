@@ -41,3 +41,15 @@ export const passwordResetConfirmSchema = z
     newPassword: passwordSchema,
   })
   .strict();
+
+export const accountDeletionRequestSchema = z
+  .object({ currentPassword: z.string().min(1).max(128) })
+  .strict();
+
+export const accountDeletionCancelSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+    password: z.string().min(1).max(128),
+    confirmCancellation: z.literal(true),
+  })
+  .strict();

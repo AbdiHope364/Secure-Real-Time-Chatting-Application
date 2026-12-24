@@ -3,8 +3,8 @@ import { rateLimit } from "express-rate-limit";
 import { env } from "../../config/env";
 import { authenticate, readSessionToken } from "../../middleware/authenticate";
 import { requireSameOrigin } from "../../middleware/csrf";
-import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, type AuthService } from "./auth.service";
-import { loginSchema, passwordChangeSchema, passwordResetConfirmSchema, passwordResetRequestSchema, registerSchema } from "./auth.schema";
+import { AccountNotActiveError, DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, UsernameReservedError, type AuthService } from "./auth.service";
+import { accountDeletionCancelSchema, accountDeletionRequestSchema, loginSchema, passwordChangeSchema, passwordResetConfirmSchema, passwordResetRequestSchema, registerSchema } from "./auth.schema";
 
 const DATA_COLLECTION_NOTICE = {
   version: "2026-12-24",
@@ -45,6 +45,8 @@ export function authRouter(authService: AuthService) {
   const passwordChangeLimiter = rateLimit({ ...limiterOptions, limit: 5 });
   const passwordResetRequestLimiter = rateLimit({ ...limiterOptions, limit: 5 });
   const passwordResetConfirmLimiter = rateLimit({ ...limiterOptions, limit: 5 });
+  const accountDeletionRequestLimiter = rateLimit({ ...limiterOptions, limit: 5 });
+  const accountDeletionCancelLimiter = rateLimit({ ...limiterOptions, limit: 5 });
 
   router.get("/registration-notice", (_req, res) => {
     res.status(200).json(DATA_COLLECTION_NOTICE);
@@ -61,7 +63,7 @@ export function authRouter(authService: AuthService) {
       const user = await authService.register(body.data);
       res.status(201).json({ user });
     } catch (error) {
-      if (error instanceof DuplicateIdentityError) {
+      if (error instanceof DuplicateIdentityError || error instanceof UsernameReservedError) {
         res.status(409).json({ error: "An account with that username or email already exists" });
         return;
       }
@@ -86,6 +88,10 @@ export function authRouter(authService: AuthService) {
       res.cookie(env.SESSION_COOKIE_NAME, token, sessionCookieOptions(expiresAt));
       res.status(200).json({ user: { id: user.id, fullName: user.fullName, username: user.username } });
     } catch (error) {
+      if (error instanceof AccountNotActiveError) {
+        res.status(401).json({ error: "Invalid email or password" });
+        return;
+      }
       next(error);
     }
   });
@@ -163,6 +169,45 @@ export function authRouter(authService: AuthService) {
         res.status(400).json({ error: "Invalid or expired password reset token" });
         return;
       }
+      next(error);
+    }
+  });
+
+  router.post("/account-deletion/request", requireSameOrigin, authenticate(authService), accountDeletionRequestLimiter, async (req, res, next) => {
+    const body = accountDeletionRequestSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid account deletion request" });
+      return;
+    }
+
+    try {
+      const requested = await authService.requestAccountDeletion(req.auth!.userId, body.data.currentPassword);
+      if (!requested) {
+        res.status(401).json({ error: "Current password is incorrect" });
+        return;
+      }
+      clearSessionCookie(res);
+      res.sendStatus(204);
+    } catch (error) {
+      if (error instanceof InvalidCurrentPasswordError) {
+        res.status(401).json({ error: "Current password is incorrect" });
+        return;
+      }
+      next(error);
+    }
+  });
+
+  router.post("/account-deletion/cancel", requireSameOrigin, accountDeletionCancelLimiter, async (req, res, next) => {
+    const body = accountDeletionCancelSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid cancellation request" });
+      return;
+    }
+
+    try {
+      await authService.cancelAccountDeletion(body.data.email, body.data.password);
+      res.status(202).json({ message: "If this pending account is eligible, its deletion request has been cancelled. Please log in again." });
+    } catch (error) {
       next(error);
     }
   });

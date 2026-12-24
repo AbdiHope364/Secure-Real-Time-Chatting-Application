@@ -21,6 +21,12 @@ enum Audience {
   NOBODY
 }
 
+enum AccountStatus {
+  ACTIVE
+  PENDING_DELETION
+  FINALIZING
+}
+
 model PrivacySetting {
   userId            String   @id
   profileVisibility Audience @default(CONTACTS)
@@ -41,6 +47,10 @@ model User {
   email              String
   emailNormalized    String   @unique
   passwordHash       String
+  accountStatus      AccountStatus @default(ACTIVE)
+  deletionRequestedAt DateTime?
+  deletionDueAt      DateTime?
+  deletionFinalizationStartedAt DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -48,6 +58,16 @@ model User {
   privacy             PrivacySetting?
   sessions            Session[]
   passwordResetTokens PasswordResetToken[]
+
+  @@index([accountStatus, deletionDueAt])
+}
+
+model UsernameReservation {
+  usernameNormalized String   @id
+  expiresAt          DateTime
+  createdAt          DateTime @default(now())
+
+  @@index([expiresAt])
 }
 
 model Session {

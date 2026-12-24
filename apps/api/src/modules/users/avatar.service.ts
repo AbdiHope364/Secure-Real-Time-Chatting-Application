@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import multer from 'multer';
 import sharp from 'sharp';
@@ -25,4 +25,13 @@ export async function saveAvatar(buffer: Buffer): Promise<string> {
         .webp()
         .toFile(path.join(AVATAR_DIR, fileName));
     return fileName;
+}
+
+export async function deleteAvatarFile(fileName?: string | null): Promise<void> {
+    if (!fileName) return;
+    try {
+        await unlink(path.join(AVATAR_DIR, path.basename(fileName)));
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
 }

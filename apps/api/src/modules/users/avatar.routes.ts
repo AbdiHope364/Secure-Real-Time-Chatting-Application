@@ -1,12 +1,10 @@
-import { unlink } from 'node:fs/promises';
-import path from 'node:path';
 import { Router, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { authenticate } from '../../middleware/authenticate';
 import { requireSameOrigin } from '../../middleware/csrf';
 import type { AuthService } from '../auth/auth.service';
 import { canView, type Audience } from '../privacy/privacy.service';
-import { AVATAR_DIR, saveAvatar, upload } from './avatar.service';
+import { AVATAR_DIR, deleteAvatarFile, saveAvatar, upload } from './avatar.service';
 
 type AvatarStore = {
     profile: {
@@ -32,11 +30,6 @@ const receiveFile: RequestHandler = (req, res, next) => {
     });
 };
 
-async function removeFile(fileName?: string | null) {
-    if (!fileName) return;
-    await unlink(path.join(AVATAR_DIR, path.basename(fileName))).catch(() => { });
-}
-
 export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Promise<string[]>, authService: AuthService) {
     const router = Router();
     const limiter = rateLimit({ windowMs: 60_000, limit: 5 });
@@ -61,7 +54,7 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
             update: { avatarFile },
             create: { userId, avatarFile },
         });
-        await removeFile(old?.avatarFile);
+        await deleteAvatarFile(old?.avatarFile).catch(() => { });
         res.sendStatus(204);
     });
 
@@ -73,7 +66,7 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
             update: { avatarFile: null },
             create: { userId, avatarFile: null },
         });
-        await removeFile(old?.avatarFile);
+        await deleteAvatarFile(old?.avatarFile).catch(() => { });
         res.sendStatus(204);
     });
 
