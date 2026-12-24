@@ -31,7 +31,16 @@ All state-changing cookie-authenticated requests must send an `Origin` exactly e
 
 ## Existing and future modules
 
-Existing user, privacy, avatar, and search router factories are not mounted by `createApp()` today. Before mounting any protected router, apply `authenticate(authService)` centrally and use `req.auth.userId` as the only identity source. Do not use client-submitted user IDs or the old optional `req.userId` convention.
+The existing user, privacy, avatar, and search routers are mounted by `createApp()` and every route in those routers requires `authenticate(authService)`. They use `req.auth.userId` as their only caller identity; request-body, query-string, and header user IDs do not authorize access.
+
+| Mounted route | Authentication and mutation rules |
+| --- | --- |
+| `GET /api/users/me`, `PATCH /api/users/me`, `GET /api/users/:id` | Cookie authentication required. The profile update requires a valid same-origin request. |
+| `GET /api/users/search?q=...` | Cookie authentication required. Search is mounted before `/:id` so `search` cannot be interpreted as a user ID. |
+| `PUT /api/users/me/avatar`, `DELETE /api/users/me/avatar`, `GET /api/users/:id/avatar` | Cookie authentication required. Avatar mutations require a valid same-origin request. |
+| `GET /api/privacy`, `PATCH /api/privacy` | Cookie authentication required. The privacy update requires a valid same-origin request. |
+
+The current project has no block/contact module. The router receives a temporary empty blocked-ID source, so block enforcement and contact-based visibility need integration when those modules are implemented; they must not be inferred from client input.
 
 Future Socket.IO handshake authentication must call the same `AuthService.validateSession` logic on the cookie token and must re-check resource membership for every sensitive event. On session revocation, a future socket registry must disconnect sockets associated with that session.
 

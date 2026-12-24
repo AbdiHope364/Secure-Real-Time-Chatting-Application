@@ -1,8 +1,8 @@
-import { Router, type Request } from 'express';
-import rateLimit from 'express-rate-limit';
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-
-type AuthRequest = Request & { userId?: string };
+import { authenticate } from '../../middleware/authenticate';
+import type { AuthService } from '../auth/auth.service';
 
 type FoundUser = {
     id: string;
@@ -19,16 +19,13 @@ type SearchStore = {
 
 const querySchema = z.string().trim().min(3).max(50);
 
-export function searchRouter(db: SearchStore, blockedIds: (userId: string) => Promise<string[]>) {
+export function searchRouter(db: SearchStore, blockedIds: (userId: string) => Promise<string[]>, authService: AuthService) {
     const router = Router();
     const limiter = rateLimit({ windowMs: 60_000, limit: 30 });
+    router.use(authenticate(authService));
 
     router.get('/search', limiter, async (req, res) => {
-        const { userId } = req as AuthRequest;
-        if (!userId) {
-            res.sendStatus(401);
-            return;
-        }
+        const userId = req.auth!.userId;
         const query = querySchema.safeParse(req.query.q);
         if (!query.success) {
             res.status(400).json({ error: 'Enter 3 to 50 characters' });

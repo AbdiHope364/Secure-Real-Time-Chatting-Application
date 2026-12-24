@@ -1,11 +1,12 @@
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { Router, type Request, type RequestHandler } from 'express';
-import rateLimit from 'express-rate-limit';
+import { Router, type RequestHandler } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { authenticate } from '../../middleware/authenticate';
+import { requireSameOrigin } from '../../middleware/csrf';
+import type { AuthService } from '../auth/auth.service';
 import { canView, type Audience } from '../privacy/privacy.service';
 import { AVATAR_DIR, saveAvatar, upload } from './avatar.service';
-
-type AuthRequest = Request & { userId?: string };
 
 type AvatarStore = {
     profile: {
@@ -19,14 +20,6 @@ type AvatarStore = {
     privacySetting: {
         findUnique(args: { where: { userId: string } }): Promise<{ profileVisibility: Audience } | null>;
     };
-};
-
-const requireLogin: RequestHandler = (req, res, next) => {
-    if (!(req as AuthRequest).userId) {
-        res.sendStatus(401);
-        return;
-    }
-    next();
 };
 
 const receiveFile: RequestHandler = (req, res, next) => {
@@ -44,12 +37,13 @@ async function removeFile(fileName?: string | null) {
     await unlink(path.join(AVATAR_DIR, path.basename(fileName))).catch(() => { });
 }
 
-export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Promise<string[]>) {
+export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Promise<string[]>, authService: AuthService) {
     const router = Router();
     const limiter = rateLimit({ windowMs: 60_000, limit: 5 });
+    router.use(authenticate(authService));
 
-    router.put('/me/avatar', requireLogin, limiter, receiveFile, async (req, res) => {
-        const userId = (req as AuthRequest).userId!;
+    router.put('/me/avatar', requireSameOrigin, limiter, receiveFile, async (req, res) => {
+        const userId = req.auth!.userId;
         if (!req.file) {
             res.status(400).json({ error: 'No file sent' });
             return;
@@ -71,8 +65,8 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
         res.sendStatus(204);
     });
 
-    router.delete('/me/avatar', requireLogin, async (req, res) => {
-        const userId = (req as AuthRequest).userId!;
+    router.delete('/me/avatar', requireSameOrigin, async (req, res) => {
+        const userId = req.auth!.userId;
         const old = await db.profile.findUnique({ where: { userId } });
         await db.profile.upsert({
             where: { userId },
@@ -83,8 +77,8 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
         res.sendStatus(204);
     });
 
-    router.get('/:id/avatar', requireLogin, async (req, res) => {
-        const viewerId = (req as AuthRequest).userId!;
+    router.get('/:id/avatar', async (req, res) => {
+        const viewerId = req.auth!.userId;
         const ownerId = String(req.params.id);
         const hidden = await blockedIds(viewerId);
         const settings = await db.privacySetting.findUnique({ where: { userId: ownerId } });

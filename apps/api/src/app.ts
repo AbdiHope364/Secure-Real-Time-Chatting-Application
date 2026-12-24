@@ -4,8 +4,21 @@ import { env } from "./config/env";
 import { authRouter } from "./modules/auth/auth.routes";
 import { AuthService } from "./modules/auth/auth.service";
 import { sessionsRouter } from "./modules/sessions/sessions.routes";
+import { privacyRouter } from "./modules/privacy/privacy.routes";
+import { avatarRouter } from "./modules/users/avatar.routes";
+import { searchRouter } from "./modules/users/search.routes";
+import { usersRouter } from "./modules/users/users.routes";
 
-export function createApp(authService = new AuthService(prisma)) {
+const noBlockedIds = async (_userId: string): Promise<string[]> => [];
+
+type AppDependencies = {
+  db?: typeof prisma;
+  blockedIds?: (userId: string) => Promise<string[]>;
+};
+
+export function createApp(authService = new AuthService(prisma), dependencies: AppDependencies = {}) {
+  const db = dependencies.db ?? prisma;
+  const blockedIds = dependencies.blockedIds ?? noBlockedIds;
   const app = express();
 
   app.disable("x-powered-by");
@@ -18,6 +31,10 @@ export function createApp(authService = new AuthService(prisma)) {
 
   app.use("/api/auth", authRouter(authService));
   app.use("/api/sessions", sessionsRouter(authService));
+  app.use("/api/privacy", privacyRouter(db, authService));
+  app.use("/api/users", searchRouter(db, blockedIds, authService));
+  app.use("/api/users", usersRouter(db, blockedIds, authService));
+  app.use("/api/users", avatarRouter(db, blockedIds, authService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

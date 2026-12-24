@@ -1,8 +1,9 @@
-import { Router, type Request } from 'express';
+import { Router } from 'express';
+import { authenticate } from '../../middleware/authenticate';
+import { requireSameOrigin } from '../../middleware/csrf';
+import type { AuthService } from '../auth/auth.service';
 import { canView, type Audience } from '../privacy/privacy.service';
 import { profileUpdateSchema } from './users.schema';
-
-type AuthRequest = Request & { userId?: string };
 
 type UserRecord = {
     id: string;
@@ -28,15 +29,12 @@ function toPublicProfile(user: UserRecord, viewerId: string) {
     return { ...basic, fullName: user.fullName, bio: user.profile?.bio ?? '' };
 }
 
-export function usersRouter(db: UserStore, blockedIds: (userId: string) => Promise<string[]>) {
+export function usersRouter(db: UserStore, blockedIds: (userId: string) => Promise<string[]>, authService: AuthService) {
     const router = Router();
+    router.use(authenticate(authService));
 
     router.get('/me', async (req, res) => {
-        const { userId } = req as AuthRequest;
-        if (!userId) {
-            res.sendStatus(401);
-            return;
-        }
+        const userId = req.auth!.userId;
         const user = await db.user.findUnique({ where: { id: userId }, include });
         if (!user) {
             res.sendStatus(404);
@@ -45,12 +43,8 @@ export function usersRouter(db: UserStore, blockedIds: (userId: string) => Promi
         res.json(toPublicProfile(user, userId));
     });
 
-    router.patch('/me', async (req, res) => {
-        const { userId } = req as AuthRequest;
-        if (!userId) {
-            res.sendStatus(401);
-            return;
-        }
+    router.patch('/me', requireSameOrigin, async (req, res) => {
+        const userId = req.auth!.userId;
         const body = profileUpdateSchema.safeParse(req.body);
         if (!body.success) {
             res.status(400).json({ error: 'Invalid profile' });
@@ -66,11 +60,7 @@ export function usersRouter(db: UserStore, blockedIds: (userId: string) => Promi
     });
 
     router.get('/:id', async (req, res) => {
-        const { userId } = req as AuthRequest;
-        if (!userId) {
-            res.sendStatus(401);
-            return;
-        }
+        const userId = req.auth!.userId;
         const id = String(req.params.id);
         const hidden = await blockedIds(userId);
         const user = hidden.includes(id) ? null : await db.user.findUnique({ where: { id }, include });

@@ -1,12 +1,16 @@
 import type { PrismaClient } from "@prisma/client";
 import { once } from "node:events";
-import type { Express } from "express";
+import express, { type Express, type Router } from "express";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
 import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
 import { env } from "../src/config/env";
+import { privacyRouter } from "../src/modules/privacy/privacy.routes";
+import { avatarRouter } from "../src/modules/users/avatar.routes";
+import { searchRouter } from "../src/modules/users/search.routes";
+import { usersRouter } from "../src/modules/users/users.routes";
 
 type Stub = {
   register: ReturnType<typeof vi.fn>;
@@ -47,6 +51,13 @@ async function withServer<T>(app: Express, action: (baseUrl: string) => Promise<
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
+}
+
+async function withRouter<T>(router: Router, action: (baseUrl: string) => Promise<T>) {
+  const app = express();
+  app.use(express.json());
+  app.use(router);
+  return withServer(app, action);
 }
 
 function request(baseUrl: string, path: string, init: RequestInit = {}) {
@@ -455,6 +466,97 @@ describe("auth HTTP routes", () => {
         expect((await request(baseUrl, "/api/auth/password-reset/request", { method: "POST", body: payload })).status).toBe(202);
       }
       expect((await request(baseUrl, "/api/auth/password-reset/request", { method: "POST", body: payload })).status).toBe(429);
+    });
+  });
+});
+
+describe("existing module authentication integration", () => {
+  test("rejects unauthenticated access to user, privacy, avatar, and search routes", async () => {
+    const auth = authStub();
+    const noBlockedIds = async () => [];
+    const userStore = {
+      user: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+      profile: { findUnique: vi.fn(), upsert: vi.fn() },
+      privacySetting: { findUnique: vi.fn(), upsert: vi.fn() },
+    };
+    await withRouter(privacyRouter(userStore as never, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/`)).status).toBe(401);
+    });
+    await withRouter(usersRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/me`)).status).toBe(401);
+    });
+    await withRouter(searchRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/search?q=alice`)).status).toBe(401);
+    });
+    await withRouter(avatarRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/victim/avatar`)).status).toBe(401);
+    });
+  });
+
+  test("uses only the session identity and rejects user-id spoofing in profile and privacy mutations", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    const findUnique = vi.fn().mockResolvedValue({
+      id: "user-1",
+      username: "alice",
+      fullName: "Alice",
+      profile: { bio: "" },
+      privacy: { profileVisibility: "EVERYONE" },
+    });
+    const update = vi.fn();
+    const privacyFind = vi.fn().mockResolvedValue(null);
+    const privacyUpsert = vi.fn();
+    const noBlockedIds = async () => [];
+    const userStore = {
+      user: { findUnique, update },
+      profile: { findUnique: vi.fn(), upsert: vi.fn() },
+      privacySetting: { findUnique: privacyFind, upsert: privacyUpsert },
+    };
+
+    await withRouter(usersRouter(userStore as never, noBlockedIds, auth as unknown as AuthService), async (baseUrl) => {
+      const ownProfile = await fetch(`${baseUrl}/me?userId=user-2`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } });
+      expect(ownProfile.status).toBe(200);
+      expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "user-1" } }));
+
+      const spoofedPatch = await request(baseUrl, "/me", {
+        method: "PATCH",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ userId: "user-2", fullName: "Mallory" }),
+      });
+      expect(spoofedPatch.status).toBe(400);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    await withRouter(privacyRouter(userStore as never, auth as unknown as AuthService), async (baseUrl) => {
+      const settings = await fetch(`${baseUrl}/?userId=user-2`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } });
+      expect(settings.status).toBe(200);
+      expect(privacyFind).toHaveBeenCalledWith({ where: { userId: "user-1" } });
+
+      const spoofedPatch = await request(baseUrl, "/", {
+        method: "PATCH",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ userId: "user-2", searchableByName: true }),
+      });
+      expect(spoofedPatch.status).toBe(400);
+      expect(privacyUpsert).not.toHaveBeenCalled();
+    });
+  });
+
+  test("mounts search before the parameterized user-profile route", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    const findMany = vi.fn().mockResolvedValue([]);
+    const findUnique = vi.fn();
+    const db = {
+      user: { findMany, findUnique, update: vi.fn() },
+      profile: { findUnique: vi.fn(), upsert: vi.fn() },
+      privacySetting: { findUnique: vi.fn(), upsert: vi.fn() },
+    };
+    await withServer(createApp(auth as unknown as AuthService, { db: db as never, blockedIds: async () => [] }), async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/users/search?q=alice`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } });
+      expect(response.status).toBe(200);
+      expect(findMany).toHaveBeenCalledOnce();
+      expect(findUnique).not.toHaveBeenCalled();
     });
   });
 });
