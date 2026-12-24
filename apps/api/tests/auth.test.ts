@@ -1,0 +1,214 @@
+import type { PrismaClient } from "@prisma/client";
+import { once } from "node:events";
+import type { Express } from "express";
+import { afterAll, describe, expect, test, vi } from "vitest";
+import { createApp } from "../src/app";
+import { DuplicateIdentityError, AuthService } from "../src/modules/auth/auth.service";
+import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
+import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
+import { env } from "../src/config/env";
+
+type Stub = {
+  register: ReturnType<typeof vi.fn>;
+  authenticate: ReturnType<typeof vi.fn>;
+  createSession: ReturnType<typeof vi.fn>;
+  validateSession: ReturnType<typeof vi.fn>;
+  revokeSession: ReturnType<typeof vi.fn>;
+};
+
+function authStub(): Stub {
+  return {
+    register: vi.fn(),
+    authenticate: vi.fn(),
+    createSession: vi.fn(),
+    validateSession: vi.fn(),
+    revokeSession: vi.fn(),
+  };
+}
+
+async function withServer<T>(app: Express, action: (baseUrl: string) => Promise<T>) {
+  const server = app.listen(0);
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+
+  try {
+    return await action(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+}
+
+function request(baseUrl: string, path: string, init: RequestInit = {}) {
+  return fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: { Origin: env.APP_ORIGIN, "Content-Type": "application/json", ...init.headers },
+  });
+}
+
+describe("password and session primitives", () => {
+  test("uses Argon2id hashes and never retains a plaintext password", async () => {
+    const hash = await hashPassword("correct horse battery staple");
+    expect(hash).toMatch(/^\$argon2id\$/);
+    expect(hash).not.toContain("correct horse battery staple");
+    await expect(verifyPassword(hash, "correct horse battery staple")).resolves.toBe(true);
+    await expect(verifyPassword(hash, "wrong password")).resolves.toBe(false);
+  });
+
+  test("creates a 32-byte opaque token and deterministic SHA-256 digest", () => {
+    const { token, tokenHash } = createSessionToken();
+    expect(Buffer.from(token, "base64url")).toHaveLength(32);
+    expect(tokenHash).toHaveLength(32);
+    expect(hashToken(token).equals(tokenHash)).toBe(true);
+  });
+});
+
+describe("AuthService", () => {
+  test("normalizes identities, hashes passwords, and creates profile/privacy defaults", async () => {
+    const create = vi.fn(async ({ data }) => ({
+      id: "user-1",
+      fullName: data.fullName,
+      username: data.username,
+      email: data.email,
+      createdAt: new Date(),
+    }));
+    const service = new AuthService({ user: { create } } as unknown as PrismaClient);
+
+    await service.register({
+      fullName: "  Alice Example  ",
+      username: "Alice_1",
+      email: " Alice@Example.COM ",
+      password: "correct horse battery staple",
+    });
+
+    const data = create.mock.calls[0][0].data;
+    expect(data.usernameNormalized).toBe("alice_1");
+    expect(data.emailNormalized).toBe("alice@example.com");
+    expect(data.passwordHash).toMatch(/^\$argon2id\$/);
+    expect(data.passwordHash).not.toContain("correct horse battery staple");
+    expect(data.profile).toEqual({ create: {} });
+    expect(data.privacy).toEqual({ create: {} });
+  });
+
+  test("rejects revoked and expired sessions and accepts an active session", async () => {
+    const token = createSessionToken().token;
+    const findUnique = vi.fn();
+    const update = vi.fn();
+    const service = new AuthService({ session: { findUnique, update } } as unknown as PrismaClient);
+
+    findUnique.mockResolvedValueOnce({
+      id: "session-1",
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      lastSeenAt: new Date(),
+      user: { id: "user-1", username: "alice" },
+    });
+    await expect(service.validateSession(token)).resolves.toMatchObject({ sessionId: "session-1", userId: "user-1" });
+
+    findUnique.mockResolvedValueOnce({ revokedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) });
+    await expect(service.validateSession(token)).resolves.toBeNull();
+
+    findUnique.mockResolvedValueOnce({ revokedAt: null, expiresAt: new Date(Date.now() - 1) });
+    await expect(service.validateSession(token)).resolves.toBeNull();
+  });
+});
+
+describe("auth HTTP routes", () => {
+  test("publishes a registration data-collection notice", async () => {
+    await withServer(createApp(authStub() as unknown as AuthService), async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/auth/registration-notice`);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ version: expect.any(String), summary: expect.stringContaining("password hash") });
+    });
+  });
+
+  test("requires the notice acknowledgement and a same-origin request for registration", async () => {
+    const auth = authStub();
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const missingAcknowledgement = await request(baseUrl, "/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ fullName: "Alice", username: "alice", email: "alice@example.com", password: "correct horse battery staple" }),
+      });
+      expect(missingAcknowledgement.status).toBe(400);
+
+      const wrongOrigin = await fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { Origin: "https://attacker.example", "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName: "Alice", username: "alice", email: "alice@example.com", password: "correct horse battery staple", acceptedDataCollectionNotice: true }),
+      });
+      expect(wrongOrigin.status).toBe(403);
+      expect(auth.register).not.toHaveBeenCalled();
+    });
+  });
+
+  test("returns a conflict for duplicate registration without creating a session", async () => {
+    const auth = authStub();
+    auth.register.mockRejectedValue(new DuplicateIdentityError());
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const response = await request(baseUrl, "/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ fullName: "Alice", username: "alice", email: "alice@example.com", password: "correct horse battery staple", acceptedDataCollectionNotice: true }),
+      });
+      expect(response.status).toBe(409);
+      expect(response.headers.get("set-cookie")).toBeNull();
+    });
+  });
+
+  test("uses generic login failures and keeps session tokens out of response bodies", async () => {
+    const auth = authStub();
+    auth.authenticate.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "user-1", fullName: "Alice", username: "alice" });
+    auth.createSession.mockResolvedValue({ token: "raw-session-token", expiresAt: new Date(Date.now() + 60_000) });
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const invalid = await request(baseUrl, "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com", password: "wrong password" }),
+      });
+      expect(invalid.status).toBe(401);
+      await expect(invalid.json()).resolves.toEqual({ error: "Invalid email or password" });
+
+      const valid = await request(baseUrl, "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com", password: "correct horse battery staple" }),
+      });
+      expect(valid.status).toBe(200);
+      const body = await valid.text();
+      expect(body).not.toContain("raw-session-token");
+      expect(valid.headers.get("set-cookie")).toContain("HttpOnly");
+      expect(valid.headers.get("set-cookie")).toContain("SameSite=Lax");
+    });
+  });
+
+  test("denies unauthenticated requests and revokes/clears the current session on logout", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    auth.revokeSession.mockResolvedValue(true);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const unauthorized = await fetch(`${baseUrl}/api/auth/session`);
+      expect(unauthorized.status).toBe(401);
+
+      const logout = await request(baseUrl, "/api/auth/logout", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=encoded-token` },
+      });
+      expect(logout.status).toBe(204);
+      expect(auth.revokeSession).toHaveBeenCalledWith("encoded-token");
+      expect(logout.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+    });
+  });
+
+  test("rate limits repeated login attempts", async () => {
+    const auth = authStub();
+    auth.authenticate.mockResolvedValue(null);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const payload = JSON.stringify({ email: "alice@example.com", password: "wrong password" });
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(401);
+      }
+      expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(429);
+    });
+  });
+});
+
+afterAll(() => {
+  vi.restoreAllMocks();
+});

@@ -1,5 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 
+export { Prisma, type PrismaClient } from "@prisma/client";
+
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 /**

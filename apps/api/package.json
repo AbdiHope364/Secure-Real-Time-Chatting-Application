@@ -8,7 +8,9 @@
     "typecheck": "pnpm --filter @securechat/database run typecheck && tsc --noEmit"
   },
   "dependencies": {
+    "@prisma/client": "6.19.3",
     "@securechat/database": "workspace:*",
+    "argon2": "0.45.3",
     "dotenv": "^16.6.1",
     "express": "5",
     "express-rate-limit": "^8.7.6",

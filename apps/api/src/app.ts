@@ -1,7 +1,10 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import { prisma } from "@securechat/database";
 import { env } from "./config/env";
+import { authRouter } from "./modules/auth/auth.routes";
+import { AuthService } from "./modules/auth/auth.service";
 
-export function createApp() {
+export function createApp(authService = new AuthService(prisma)) {
   const app = express();
 
   app.disable("x-powered-by");
@@ -11,6 +14,8 @@ export function createApp() {
   app.get("/health", (_req, res) => {
     res.status(200).json({ status: "ok" });
   });
+
+  app.use("/api/auth", authRouter(authService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

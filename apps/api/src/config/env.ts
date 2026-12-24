@@ -20,7 +20,22 @@ const schema = z.object({
     .refine((value) => new URL(value).protocol === "postgresql:", {
       message: "DATABASE_URL must use the postgresql:// protocol",
     }),
-  APP_ORIGIN: z.string().url("APP_ORIGIN must be a valid URL").default("http://localhost:3000"),
+  APP_ORIGIN: z
+    .string()
+    .url("APP_ORIGIN must be a valid URL")
+    .transform((value) => {
+      const url = new URL(value);
+      if (url.origin === "null" || url.pathname !== "/" || url.search || url.hash) {
+        throw new Error("APP_ORIGIN must contain only a web origin");
+      }
+      return url.origin;
+    })
+    .default("http://localhost:3000"),
+  SESSION_COOKIE_NAME: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/, "SESSION_COOKIE_NAME may contain only letters, numbers, underscores, and hyphens")
+    .default("securechat_session"),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 31).default(24 * 7),
   TRUST_PROXY: z
     .enum(["true", "false"])
     .default("false")
