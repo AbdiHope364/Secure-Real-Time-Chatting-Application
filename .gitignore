@@ -5,5 +5,10 @@ dist
 .env.*
 !.env.example
 *.log
+<<<<<<< HEAD
 .turbo
 coverage
+=======
+.DS_Store
+storage/
+>>>>>>> e4ddca15e5f59e0f0952eff534e14b8bf7b858d2
