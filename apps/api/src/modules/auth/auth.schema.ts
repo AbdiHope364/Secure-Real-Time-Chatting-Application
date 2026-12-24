@@ -30,3 +30,14 @@ export const passwordChangeSchema = z
     message: "New password must differ from the current password",
     path: ["newPassword"],
   });
+
+export const passwordResetRequestSchema = z
+  .object({ email: z.string().trim().email().max(254) })
+  .strict();
+
+export const passwordResetConfirmSchema = z
+  .object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, "Invalid reset token"),
+    newPassword: passwordSchema,
+  })
+  .strict();

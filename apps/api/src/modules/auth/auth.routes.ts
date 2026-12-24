@@ -3,8 +3,8 @@ import { rateLimit } from "express-rate-limit";
 import { env } from "../../config/env";
 import { authenticate, readSessionToken } from "../../middleware/authenticate";
 import { requireSameOrigin } from "../../middleware/csrf";
-import { DuplicateIdentityError, InvalidCurrentPasswordError, type AuthService } from "./auth.service";
-import { loginSchema, passwordChangeSchema, registerSchema } from "./auth.schema";
+import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, type AuthService } from "./auth.service";
+import { loginSchema, passwordChangeSchema, passwordResetConfirmSchema, passwordResetRequestSchema, registerSchema } from "./auth.schema";
 
 const DATA_COLLECTION_NOTICE = {
   version: "2026-12-24",
@@ -43,6 +43,8 @@ export function authRouter(authService: AuthService) {
   const registrationLimiter = rateLimit({ ...limiterOptions, limit: 5 });
   const loginLimiter = rateLimit({ ...limiterOptions, limit: 5 });
   const passwordChangeLimiter = rateLimit({ ...limiterOptions, limit: 5 });
+  const passwordResetRequestLimiter = rateLimit({ ...limiterOptions, limit: 5 });
+  const passwordResetConfirmLimiter = rateLimit({ ...limiterOptions, limit: 5 });
 
   router.get("/registration-notice", (_req, res) => {
     res.status(200).json(DATA_COLLECTION_NOTICE);
@@ -117,6 +119,41 @@ export function authRouter(authService: AuthService) {
     } catch (error) {
       if (error instanceof InvalidCurrentPasswordError) {
         res.status(401).json({ error: "Current password is incorrect" });
+        return;
+      }
+      next(error);
+    }
+  });
+
+  router.post("/password-reset/request", requireSameOrigin, passwordResetRequestLimiter, async (req, res, next) => {
+    const body = passwordResetRequestSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid password reset request" });
+      return;
+    }
+
+    try {
+      await authService.requestPasswordReset(body.data.email);
+      res.status(202).json({ message: "If an account matches this email, password-reset instructions will be sent if delivery is available." });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/password-reset/confirm", requireSameOrigin, passwordResetConfirmLimiter, async (req, res, next) => {
+    const body = passwordResetConfirmSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid or expired password reset token" });
+      return;
+    }
+
+    try {
+      await authService.confirmPasswordReset(body.data.token, body.data.newPassword);
+      clearSessionCookie(res);
+      res.sendStatus(204);
+    } catch (error) {
+      if (error instanceof InvalidPasswordResetTokenError) {
+        res.status(400).json({ error: "Invalid or expired password reset token" });
         return;
       }
       next(error);

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { env } from "../../config/env";
 import { hashPassword, verifyPassword } from "./password.service";
+import { type PasswordResetDelivery, UnconfiguredPasswordResetDelivery } from "./password-reset.delivery";
 import { createSessionToken, hashToken } from "./session-token.service";
 
 type RegistrationInput = {
@@ -28,6 +29,7 @@ export type ActiveSession = {
 
 export class DuplicateIdentityError extends Error {}
 export class InvalidCurrentPasswordError extends Error {}
+export class InvalidPasswordResetTokenError extends Error {}
 
 let dummyPasswordHash: Promise<string> | undefined;
 
@@ -47,7 +49,10 @@ function prismaBytes(value: Buffer): Uint8Array<ArrayBuffer> {
 }
 
 export class AuthService {
-  constructor(private readonly db: PrismaClient) {}
+  constructor(
+    private readonly db: PrismaClient,
+    private readonly passwordResetDelivery: PasswordResetDelivery = new UnconfiguredPasswordResetDelivery(),
+  ) {}
 
   async register(input: RegistrationInput) {
     const usernameNormalized = normalizeIdentifier(input.username);
@@ -170,5 +175,70 @@ export class AuthService {
     });
 
     if (!updated) throw new InvalidCurrentPasswordError();
+  }
+
+  async requestPasswordReset(email: string): Promise<void> {
+    const user = await this.db.user.findUnique({
+      where: { emailNormalized: normalizeIdentifier(email) },
+      select: { id: true, email: true },
+    });
+    if (!user) return;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { token, tokenHash } = createSessionToken();
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + env.PASSWORD_RESET_TTL_MINUTES * 60 * 1000);
+
+      try {
+        const reset = await this.db.$transaction(async (tx) => {
+          await tx.passwordResetToken.updateMany({
+            where: { userId: user.id, consumedAt: null },
+            data: { consumedAt: now },
+          });
+          return tx.passwordResetToken.create({
+            data: { userId: user.id, tokenHash: prismaBytes(tokenHash), expiresAt },
+            select: { id: true },
+          });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+        try {
+          await this.passwordResetDelivery.deliver({ email: user.email, token, expiresAt });
+        } catch {
+          // A token without a delivered secret must never remain usable.
+          await this.db.passwordResetToken.updateMany({
+            where: { id: reset.id, consumedAt: null },
+            data: { consumedAt: new Date() },
+          });
+        }
+        return;
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034" && attempt < 2) continue;
+        throw error;
+      }
+    }
+  }
+
+  async confirmPasswordReset(token: string, newPassword: string): Promise<void> {
+    const passwordHash = await hashPassword(newPassword);
+    const now = new Date();
+    const reset = await this.db.$transaction(async (tx) => {
+      const record = await tx.passwordResetToken.findFirst({
+        where: { tokenHash: prismaBytes(hashToken(token)), consumedAt: null, expiresAt: { gt: now } },
+        select: { id: true, userId: true },
+      });
+      if (!record) return false;
+
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: { id: record.id, consumedAt: null, expiresAt: { gt: now } },
+        data: { consumedAt: now },
+      });
+      if (consumed.count !== 1) return false;
+
+      await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+      await tx.session.updateMany({ where: { userId: record.userId, revokedAt: null }, data: { revokedAt: now } });
+      return true;
+    });
+
+    if (!reset) throw new InvalidPasswordResetTokenError();
   }
 }

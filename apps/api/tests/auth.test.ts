@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { Express } from "express";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
-import { DuplicateIdentityError, InvalidCurrentPasswordError, AuthService } from "../src/modules/auth/auth.service";
+import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
 import { env } from "../src/config/env";
@@ -17,6 +17,8 @@ type Stub = {
   listActiveSessions: ReturnType<typeof vi.fn>;
   revokeUserSession: ReturnType<typeof vi.fn>;
   changePassword: ReturnType<typeof vi.fn>;
+  requestPasswordReset: ReturnType<typeof vi.fn>;
+  confirmPasswordReset: ReturnType<typeof vi.fn>;
 };
 
 function authStub(): Stub {
@@ -29,6 +31,8 @@ function authStub(): Stub {
     listActiveSessions: vi.fn(),
     revokeUserSession: vi.fn(),
     changePassword: vi.fn(),
+    requestPasswordReset: vi.fn(),
+    confirmPasswordReset: vi.fn(),
   };
 }
 
@@ -143,6 +147,89 @@ describe("AuthService", () => {
     await service.changePassword("user-1", "correct horse battery staple", "new correct horse battery staple");
     expect(updateUser).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "user-1", passwordHash: oldHash } }));
     expect(revokeSessions).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", revokedAt: null } }));
+  });
+
+  test("stores only a reset-token hash and passes the raw token only to the delivery adapter", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const create = vi.fn().mockResolvedValue({ id: "reset-1" });
+    const transaction = vi.fn(async (operation) => operation({ passwordResetToken: { updateMany, create } }));
+    const deliver = vi.fn().mockResolvedValue(undefined);
+    const service = new AuthService(
+      { user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) }, $transaction: transaction } as unknown as PrismaClient,
+      { deliver },
+    );
+
+    await service.requestPasswordReset("alice@example.com");
+    const token = deliver.mock.calls[0][0].token as string;
+    const stored = create.mock.calls[0][0].data.tokenHash as Uint8Array;
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(Buffer.from(stored).equals(hashToken(token))).toBe(true);
+    expect(JSON.stringify(create.mock.calls[0][0])).not.toContain(token);
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+  });
+
+  test("does not create or deliver reset tokens for nonexistent accounts", async () => {
+    const transaction = vi.fn();
+    const deliver = vi.fn();
+    const service = new AuthService(
+      { user: { findUnique: vi.fn().mockResolvedValue(null) }, $transaction: transaction } as unknown as PrismaClient,
+      { deliver },
+    );
+
+    await service.requestPasswordReset("nobody@example.com");
+    expect(transaction).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  test("consumes a reset token when delivery fails", async () => {
+    const create = vi.fn().mockResolvedValue({ id: "reset-1" });
+    const invalidate = vi.fn().mockResolvedValue({ count: 1 });
+    const service = new AuthService(
+      {
+        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) },
+        $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { updateMany: vi.fn(), create } })),
+        passwordResetToken: { updateMany: invalidate },
+      } as unknown as PrismaClient,
+      { deliver: vi.fn().mockRejectedValue(new Error("delivery unavailable")) },
+    );
+
+    await service.requestPasswordReset("alice@example.com");
+    expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "reset-1", consumedAt: null } }));
+  });
+
+  test("rejects expired, consumed, and concurrent reset-token confirmation", async () => {
+    const token = createSessionToken().token;
+    const expiredService = new AuthService({
+      $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { findFirst: vi.fn().mockResolvedValue(null) } })),
+    } as unknown as PrismaClient);
+    await expect(expiredService.confirmPasswordReset(token, "new correct horse battery staple")).rejects.toBeInstanceOf(InvalidPasswordResetTokenError);
+
+    let consumed = false;
+    const updatePassword = vi.fn().mockResolvedValue({});
+    const revokeSessions = vi.fn().mockResolvedValue({ count: 1 });
+    const concurrentService = new AuthService({
+      $transaction: vi.fn(async (operation) => operation({
+        passwordResetToken: {
+          findFirst: vi.fn().mockResolvedValue({ id: "reset-1", userId: "user-1" }),
+          updateMany: vi.fn().mockImplementation(async () => {
+            if (consumed) return { count: 0 };
+            consumed = true;
+            return { count: 1 };
+          }),
+        },
+        user: { update: updatePassword },
+        session: { updateMany: revokeSessions },
+      })),
+    } as unknown as PrismaClient);
+
+    const results = await Promise.allSettled([
+      concurrentService.confirmPasswordReset(token, "new correct horse battery staple"),
+      concurrentService.confirmPasswordReset(token, "new correct horse battery staple"),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(updatePassword).toHaveBeenCalledTimes(1);
+    expect(revokeSessions).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -303,6 +390,57 @@ describe("auth HTTP routes", () => {
       expect(success.status).toBe(204);
       expect(auth.changePassword).toHaveBeenCalledWith("user-1", "correct horse battery staple", "new correct horse battery staple");
       expect(success.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+    });
+  });
+
+  test("returns an identical generic reset-request response for existing and nonexistent emails", async () => {
+    const auth = authStub();
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const existing = await request(baseUrl, "/api/auth/password-reset/request", {
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com" }),
+      });
+      const nonexistent = await request(baseUrl, "/api/auth/password-reset/request", {
+        method: "POST",
+        body: JSON.stringify({ email: "nobody@example.com" }),
+      });
+      expect(existing.status).toBe(202);
+      expect(nonexistent.status).toBe(202);
+      await expect(existing.json()).resolves.toEqual(await nonexistent.json());
+      expect(auth.requestPasswordReset).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  test("rejects invalid/reused reset tokens without exposing account details and clears sessions after success", async () => {
+    const auth = authStub();
+    auth.confirmPasswordReset.mockRejectedValueOnce(new InvalidPasswordResetTokenError()).mockResolvedValueOnce(undefined);
+    const token = createSessionToken().token;
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const invalid = await request(baseUrl, "/api/auth/password-reset/confirm", {
+        method: "POST",
+        body: JSON.stringify({ token, newPassword: "new correct horse battery staple" }),
+      });
+      expect(invalid.status).toBe(400);
+      await expect(invalid.json()).resolves.toEqual({ error: "Invalid or expired password reset token" });
+
+      const success = await request(baseUrl, "/api/auth/password-reset/confirm", {
+        method: "POST",
+        body: JSON.stringify({ token, newPassword: "new correct horse battery staple" }),
+      });
+      expect(success.status).toBe(204);
+      expect(success.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+      expect(auth.confirmPasswordReset).toHaveBeenCalledWith(token, "new correct horse battery staple");
+    });
+  });
+
+  test("rate limits reset requests", async () => {
+    const auth = authStub();
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const payload = JSON.stringify({ email: "alice@example.com" });
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await request(baseUrl, "/api/auth/password-reset/request", { method: "POST", body: payload })).status).toBe(202);
+      }
+      expect((await request(baseUrl, "/api/auth/password-reset/request", { method: "POST", body: payload })).status).toBe(429);
     });
   });
 });
