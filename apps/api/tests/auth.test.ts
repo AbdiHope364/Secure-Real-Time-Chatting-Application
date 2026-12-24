@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { Express } from "express";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
-import { DuplicateIdentityError, AuthService } from "../src/modules/auth/auth.service";
+import { DuplicateIdentityError, InvalidCurrentPasswordError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
 import { env } from "../src/config/env";
@@ -14,6 +14,9 @@ type Stub = {
   createSession: ReturnType<typeof vi.fn>;
   validateSession: ReturnType<typeof vi.fn>;
   revokeSession: ReturnType<typeof vi.fn>;
+  listActiveSessions: ReturnType<typeof vi.fn>;
+  revokeUserSession: ReturnType<typeof vi.fn>;
+  changePassword: ReturnType<typeof vi.fn>;
 };
 
 function authStub(): Stub {
@@ -23,6 +26,9 @@ function authStub(): Stub {
     createSession: vi.fn(),
     validateSession: vi.fn(),
     revokeSession: vi.fn(),
+    listActiveSessions: vi.fn(),
+    revokeUserSession: vi.fn(),
+    changePassword: vi.fn(),
   };
 }
 
@@ -110,6 +116,33 @@ describe("AuthService", () => {
 
     findUnique.mockResolvedValueOnce({ revokedAt: null, expiresAt: new Date(Date.now() - 1) });
     await expect(service.validateSession(token)).resolves.toBeNull();
+  });
+
+  test("scopes session revocation to the authenticated user", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const service = new AuthService({ session: { updateMany } } as unknown as PrismaClient);
+
+    await expect(service.revokeUserSession("user-1", "session-1")).resolves.toBe(true);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "session-1", userId: "user-1", revokedAt: null }),
+      }),
+    );
+  });
+
+  test("changes the password and revokes all active sessions transactionally", async () => {
+    const oldHash = await hashPassword("correct horse battery staple");
+    const updateUser = vi.fn().mockResolvedValue({ count: 1 });
+    const revokeSessions = vi.fn().mockResolvedValue({ count: 2 });
+    const transaction = vi.fn(async (operation) => operation({ user: { updateMany: updateUser }, session: { updateMany: revokeSessions } }));
+    const service = new AuthService({
+      user: { findUnique: vi.fn().mockResolvedValue({ passwordHash: oldHash }) },
+      $transaction: transaction,
+    } as unknown as PrismaClient);
+
+    await service.changePassword("user-1", "correct horse battery staple", "new correct horse battery staple");
+    expect(updateUser).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "user-1", passwordHash: oldHash } }));
+    expect(revokeSessions).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: "user-1", revokedAt: null } }));
   });
 });
 
@@ -205,6 +238,71 @@ describe("auth HTTP routes", () => {
         expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(401);
       }
       expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(429);
+    });
+  });
+
+  test("lists safe active-session metadata and marks the current session", async () => {
+    const auth = authStub();
+    const currentSessionId = `c${"a".repeat(24)}`;
+    auth.validateSession.mockResolvedValue({ sessionId: currentSessionId, userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    auth.listActiveSessions.mockResolvedValue([
+      { id: currentSessionId, createdAt: new Date(), lastSeenAt: new Date(), expiresAt: new Date(Date.now() + 60_000), userAgent: "Test browser", current: true },
+    ]);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/sessions`, { headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` } });
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).toContain('"current":true');
+      expect(body).not.toContain("tokenHash");
+      expect(body).not.toContain('"token"');
+      expect(auth.listActiveSessions).toHaveBeenCalledWith("user-1", currentSessionId);
+    });
+  });
+
+  test("prevents cross-user session revocation and clears the cookie when revoking the current session", async () => {
+    const auth = authStub();
+    const currentSessionId = `c${"b".repeat(24)}`;
+    auth.validateSession.mockResolvedValue({ sessionId: currentSessionId, userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    auth.revokeUserSession.mockResolvedValue(false);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const otherSessionId = `c${"d".repeat(24)}`;
+      const other = await request(baseUrl, `/api/sessions/${otherSessionId}`, {
+        method: "DELETE",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+      });
+      expect(other.status).toBe(204);
+      expect(auth.revokeUserSession).toHaveBeenCalledWith("user-1", otherSessionId);
+      expect(other.headers.get("set-cookie")).toBeNull();
+
+      const current = await request(baseUrl, `/api/sessions/${currentSessionId}`, {
+        method: "DELETE",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+      });
+      expect(current.status).toBe(204);
+      expect(current.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+    });
+  });
+
+  test("requires the current password and ends all sessions after a password change", async () => {
+    const auth = authStub();
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    auth.changePassword.mockRejectedValueOnce(new InvalidCurrentPasswordError()).mockResolvedValueOnce(undefined);
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const wrongCurrent = await request(baseUrl, "/api/auth/password/change", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ currentPassword: "wrong password", newPassword: "new correct horse battery staple" }),
+      });
+      expect(wrongCurrent.status).toBe(401);
+
+      const success = await request(baseUrl, "/api/auth/password/change", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ currentPassword: "correct horse battery staple", newPassword: "new correct horse battery staple" }),
+      });
+      expect(success.status).toBe(204);
+      expect(auth.changePassword).toHaveBeenCalledWith("user-1", "correct horse battery staple", "new correct horse battery staple");
+      expect(success.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
     });
   });
 });

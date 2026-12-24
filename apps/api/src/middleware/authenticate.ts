@@ -10,12 +10,12 @@ declare global {
   }
 }
 
-function readCookie(header: string | undefined, name: string): string | undefined {
+export function readSessionToken(header: string | undefined): string | undefined {
   if (!header) return undefined;
   for (const part of header.split(";")) {
     const separator = part.indexOf("=");
     if (separator < 1) continue;
-    if (part.slice(0, separator).trim() !== name) continue;
+    if (part.slice(0, separator).trim() !== env.SESSION_COOKIE_NAME) continue;
     try {
       return decodeURIComponent(part.slice(separator + 1).trim());
     } catch {
@@ -27,7 +27,7 @@ function readCookie(header: string | undefined, name: string): string | undefine
 
 export function authenticate(authService: AuthService) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const token = readCookie(req.headers.cookie, env.SESSION_COOKIE_NAME);
+    const token = readSessionToken(req.headers.cookie);
     if (!token) {
       res.status(401).json({ error: "Authentication required" });
       return;

@@ -3,6 +3,7 @@ import { prisma } from "@securechat/database";
 import { env } from "./config/env";
 import { authRouter } from "./modules/auth/auth.routes";
 import { AuthService } from "./modules/auth/auth.service";
+import { sessionsRouter } from "./modules/sessions/sessions.routes";
 
 export function createApp(authService = new AuthService(prisma)) {
   const app = express();
@@ -16,6 +17,7 @@ export function createApp(authService = new AuthService(prisma)) {
   });
 
   app.use("/api/auth", authRouter(authService));
+  app.use("/api/sessions", sessionsRouter(authService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import { env } from "../../config/env";
-import { authenticate } from "../../middleware/authenticate";
+import { authenticate, readSessionToken } from "../../middleware/authenticate";
 import { requireSameOrigin } from "../../middleware/csrf";
-import { DuplicateIdentityError, type AuthService } from "./auth.service";
-import { loginSchema, registerSchema } from "./auth.schema";
+import { DuplicateIdentityError, InvalidCurrentPasswordError, type AuthService } from "./auth.service";
+import { loginSchema, passwordChangeSchema, registerSchema } from "./auth.schema";
 
 const DATA_COLLECTION_NOTICE = {
   version: "2026-12-24",
@@ -29,7 +29,7 @@ function sessionCookieOptions(expiresAt: Date) {
   };
 }
 
-function clearSessionCookie(res: Response) {
+export function clearSessionCookie(res: Response) {
   res.clearCookie(env.SESSION_COOKIE_NAME, {
     httpOnly: true,
     secure: env.NODE_ENV === "production",
@@ -42,6 +42,7 @@ export function authRouter(authService: AuthService) {
   const router = Router();
   const registrationLimiter = rateLimit({ ...limiterOptions, limit: 5 });
   const loginLimiter = rateLimit({ ...limiterOptions, limit: 5 });
+  const passwordChangeLimiter = rateLimit({ ...limiterOptions, limit: 5 });
 
   router.get("/registration-notice", (_req, res) => {
     res.status(200).json(DATA_COLLECTION_NOTICE);
@@ -89,12 +90,7 @@ export function authRouter(authService: AuthService) {
 
   router.post("/logout", requireSameOrigin, authenticate(authService), async (req: Request, res, next) => {
     try {
-      const cookie = req.headers.cookie;
-      const token = cookie
-        ?.split(";")
-        .map((part) => part.trim())
-        .find((part) => part.startsWith(`${env.SESSION_COOKIE_NAME}=`))
-        ?.slice(env.SESSION_COOKIE_NAME.length + 1);
+      const token = readSessionToken(req.headers.cookie);
       if (token) await authService.revokeSession(decodeURIComponent(token));
       clearSessionCookie(res);
       res.sendStatus(204);
@@ -105,6 +101,26 @@ export function authRouter(authService: AuthService) {
 
   router.get("/session", authenticate(authService), (req, res) => {
     res.status(200).json({ session: req.auth });
+  });
+
+  router.post("/password/change", requireSameOrigin, authenticate(authService), passwordChangeLimiter, async (req, res, next) => {
+    const body = passwordChangeSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid password change details" });
+      return;
+    }
+
+    try {
+      await authService.changePassword(req.auth!.userId, body.data.currentPassword, body.data.newPassword);
+      clearSessionCookie(res);
+      res.sendStatus(204);
+    } catch (error) {
+      if (error instanceof InvalidCurrentPasswordError) {
+        res.status(401).json({ error: "Current password is incorrect" });
+        return;
+      }
+      next(error);
+    }
   });
 
   return router;

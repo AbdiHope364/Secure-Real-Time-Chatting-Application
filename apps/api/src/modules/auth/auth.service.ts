@@ -17,7 +17,17 @@ export type AuthenticatedSession = {
   expiresAt: Date;
 };
 
+export type ActiveSession = {
+  id: string;
+  createdAt: Date;
+  lastSeenAt: Date;
+  expiresAt: Date;
+  userAgent: string | null;
+  current: boolean;
+};
+
 export class DuplicateIdentityError extends Error {}
+export class InvalidCurrentPasswordError extends Error {}
 
 let dummyPasswordHash: Promise<string> | undefined;
 
@@ -121,5 +131,44 @@ export class AuthService {
       data: { revokedAt: new Date() },
     });
     return result.count > 0;
+  }
+
+  async listActiveSessions(userId: string, currentSessionId: string): Promise<ActiveSession[]> {
+    const sessions = await this.db.session.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true, createdAt: true, lastSeenAt: true, expiresAt: true, userAgent: true },
+      orderBy: { createdAt: "desc" },
+    });
+    return sessions.map((session) => ({ ...session, current: session.id === currentSessionId }));
+  }
+
+  async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
+    const result = await this.db.session.updateMany({
+      where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date() },
+    });
+    return result.count === 1;
+  }
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    const user = await this.db.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+    if (!user || !(await verifyPassword(user.passwordHash, currentPassword))) {
+      throw new InvalidCurrentPasswordError();
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+    const now = new Date();
+    const updated = await this.db.$transaction(async (tx) => {
+      const passwordUpdate = await tx.user.updateMany({
+        where: { id: userId, passwordHash: user.passwordHash },
+        data: { passwordHash },
+      });
+      if (passwordUpdate.count !== 1) return false;
+
+      await tx.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+      return true;
+    });
+
+    if (!updated) throw new InvalidCurrentPasswordError();
   }
 }
