@@ -3,7 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import { env } from "../../config/env";
 import { authenticate, readSessionToken } from "../../middleware/authenticate";
 import { requireSameOrigin } from "../../middleware/csrf";
-import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, type AuthService } from "./auth.service";
+import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, type AuthService } from "./auth.service";
 import { loginSchema, passwordChangeSchema, passwordResetConfirmSchema, passwordResetRequestSchema, registerSchema } from "./auth.schema";
 
 const DATA_COLLECTION_NOTICE = {
@@ -136,6 +136,13 @@ export function authRouter(authService: AuthService) {
       await authService.requestPasswordReset(body.data.email);
       res.status(202).json({ message: "If an account matches this email, password-reset instructions will be sent if delivery is available." });
     } catch (error) {
+      if (error instanceof PasswordResetInvalidationError) {
+        // Keep the response enumeration-safe while making the operational
+        // failure visible without logging an email address or reset secret.
+        console.error("SECURITY: password-reset token invalidation could not be confirmed");
+        res.status(202).json({ message: "If an account matches this email, password-reset instructions will be sent if delivery is available." });
+        return;
+      }
       next(error);
     }
   });

@@ -4,11 +4,11 @@ import express, { type Express, type Router } from "express";
 import nodemailer from "nodemailer";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
-import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, AuthService } from "../src/modules/auth/auth.service";
+import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
 import { buildPasswordResetUrl, createGmailSmtpTransport, GmailPasswordResetDelivery } from "../src/modules/auth/gmail-password-reset.delivery";
-import { env } from "../src/config/env";
+import { env, parseEnv } from "../src/config/env";
 import { privacyRouter } from "../src/modules/privacy/privacy.routes";
 import { avatarRouter } from "../src/modules/users/avatar.routes";
 import { searchRouter } from "../src/modules/users/search.routes";
@@ -141,6 +141,39 @@ describe("Gmail password-reset delivery", () => {
   });
 });
 
+describe("Gmail environment validation", () => {
+  const productionEnvironment: NodeJS.ProcessEnv = {
+    NODE_ENV: "production",
+    PORT: "4000",
+    DATABASE_URL: "postgresql://securechat:password@localhost:5432/securechat",
+    APP_ORIGIN: "https://securechat.example",
+    SESSION_COOKIE_NAME: "securechat_session",
+    SESSION_TTL_HOURS: "168",
+    PASSWORD_RESET_TTL_MINUTES: "30",
+    TRUST_PROXY: "1",
+    GMAIL_SMTP_USER: "SecureChat.Sender@Gmail.com",
+    GMAIL_SMTP_APP_PASSWORD: "a".repeat(16),
+    GMAIL_FROM_ADDRESS: "securechat.sender@gmail.com",
+    PASSWORD_RESET_URL: "https://securechat.example/reset-password",
+  };
+
+  test("accepts normalized-equal Gmail sender identities", () => {
+    expect(parseEnv(productionEnvironment).GMAIL_FROM_ADDRESS).toBe("securechat.sender@gmail.com");
+  });
+
+  test("rejects a Gmail sender address that differs from the SMTP user", () => {
+    expect(() => parseEnv({ ...productionEnvironment, GMAIL_FROM_ADDRESS: "other-sender@gmail.com" })).toThrow(
+      "GMAIL_FROM_ADDRESS must match GMAIL_SMTP_USER",
+    );
+  });
+
+  test("rejects incomplete Gmail configuration in production", () => {
+    expect(() => parseEnv({ ...productionEnvironment, GMAIL_SMTP_APP_PASSWORD: undefined })).toThrow(
+      "GMAIL_SMTP_APP_PASSWORD is required when Gmail password-reset delivery is configured",
+    );
+  });
+});
+
 describe("AuthService", () => {
   test("normalizes identities, hashes passwords, and creates profile/privacy defaults", async () => {
     const create = vi.fn(async ({ data }) => ({
@@ -263,6 +296,36 @@ describe("AuthService", () => {
 
     await service.requestPasswordReset("alice@example.com");
     expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "reset-1", consumedAt: null } }));
+  });
+
+  test("retries reset-token invalidation after a transient database failure", async () => {
+    const invalidate = vi.fn().mockRejectedValueOnce(new Error("database temporarily unavailable")).mockResolvedValueOnce({ count: 1 });
+    const service = new AuthService(
+      {
+        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) },
+        $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { updateMany: vi.fn(), create: vi.fn().mockResolvedValue({ id: "reset-1" }) } })),
+        passwordResetToken: { updateMany: invalidate },
+      } as unknown as PrismaClient,
+      { deliver: vi.fn().mockRejectedValue(new Error("SMTP unavailable")) },
+    );
+
+    await expect(service.requestPasswordReset("alice@example.com")).resolves.toBeUndefined();
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  test("raises a security-critical error if reset-token invalidation cannot be confirmed", async () => {
+    const invalidate = vi.fn().mockRejectedValue(new Error("database unavailable"));
+    const service = new AuthService(
+      {
+        user: { findUnique: vi.fn().mockResolvedValue({ id: "user-1", email: "alice@example.com" }) },
+        $transaction: vi.fn(async (operation) => operation({ passwordResetToken: { updateMany: vi.fn(), create: vi.fn().mockResolvedValue({ id: "reset-1" }) } })),
+        passwordResetToken: { updateMany: invalidate },
+      } as unknown as PrismaClient,
+      { deliver: vi.fn().mockRejectedValue(new Error("SMTP unavailable")) },
+    );
+
+    await expect(service.requestPasswordReset("alice@example.com")).rejects.toBeInstanceOf(PasswordResetInvalidationError);
+    expect(invalidate).toHaveBeenCalledTimes(3);
   });
 
   test("rejects expired, consumed, and concurrent reset-token confirmation", async () => {
@@ -491,6 +554,27 @@ describe("auth HTTP routes", () => {
       await expect(existing.json()).resolves.toEqual(await nonexistent.json());
       expect(auth.requestPasswordReset).toHaveBeenCalledTimes(2);
     });
+  });
+
+  test("keeps reset requests enumeration-safe when token invalidation cannot be confirmed", async () => {
+    const auth = authStub();
+    auth.requestPasswordReset.mockRejectedValue(new PasswordResetInvalidationError());
+    const securityLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+        const response = await request(baseUrl, "/api/auth/password-reset/request", {
+          method: "POST",
+          body: JSON.stringify({ email: "alice@example.com" }),
+        });
+        expect(response.status).toBe(202);
+        await expect(response.json()).resolves.toEqual({
+          message: "If an account matches this email, password-reset instructions will be sent if delivery is available.",
+        });
+      });
+      expect(securityLog).toHaveBeenCalledWith("SECURITY: password-reset token invalidation could not be confirmed");
+    } finally {
+      securityLog.mockRestore();
+    }
   });
 
   test("rejects invalid/reused reset tokens without exposing account details and clears sessions after success", async () => {

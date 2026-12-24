@@ -30,6 +30,13 @@ export type ActiveSession = {
 export class DuplicateIdentityError extends Error {}
 export class InvalidCurrentPasswordError extends Error {}
 export class InvalidPasswordResetTokenError extends Error {}
+export class PasswordResetInvalidationError extends Error {
+  constructor() {
+    super("Password reset token invalidation could not be confirmed");
+  }
+}
+
+const PASSWORD_RESET_INVALIDATION_ATTEMPTS = 3;
 
 let dummyPasswordHash: Promise<string> | undefined;
 
@@ -205,10 +212,7 @@ export class AuthService {
           await this.passwordResetDelivery.deliver({ email: user.email, token, expiresAt });
         } catch {
           // A token without a delivered secret must never remain usable.
-          await this.db.passwordResetToken.updateMany({
-            where: { id: reset.id, consumedAt: null },
-            data: { consumedAt: new Date() },
-          });
+          await this.consumeUndeliveredPasswordResetToken(reset.id);
         }
         return;
       } catch (error) {
@@ -216,6 +220,23 @@ export class AuthService {
         throw error;
       }
     }
+  }
+
+  private async consumeUndeliveredPasswordResetToken(resetId: string): Promise<void> {
+    for (let attempt = 0; attempt < PASSWORD_RESET_INVALIDATION_ATTEMPTS; attempt += 1) {
+      try {
+        const invalidated = await this.db.passwordResetToken.updateMany({
+          where: { id: resetId, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+        if (invalidated.count === 1) return;
+      } catch {
+        // Retry a bounded number of times. Do not attach the original error,
+        // which could contain provider or database details.
+      }
+    }
+
+    throw new PasswordResetInvalidationError();
   }
 
   async confirmPasswordReset(token: string, newPassword: string): Promise<void> {

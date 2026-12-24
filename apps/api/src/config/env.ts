@@ -64,6 +64,18 @@ const schema = z
       }
     }
 
+    if (
+      value.GMAIL_SMTP_USER &&
+      value.GMAIL_FROM_ADDRESS &&
+      value.GMAIL_SMTP_USER.toLowerCase() !== value.GMAIL_FROM_ADDRESS.toLowerCase()
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GMAIL_FROM_ADDRESS"],
+        message: "GMAIL_FROM_ADDRESS must match GMAIL_SMTP_USER",
+      });
+    }
+
     const resetUrl = new URL(value.PASSWORD_RESET_URL);
     if (resetUrl.username || resetUrl.password || resetUrl.hash) {
       context.addIssue({
@@ -81,11 +93,15 @@ const schema = z
     }
   });
 
-const parsed = schema.safeParse(process.env);
+export function parseEnv(input: NodeJS.ProcessEnv) {
+  const parsed = schema.safeParse(input);
 
-if (!parsed.success) {
-  const details = parsed.error.issues.map((issue) => `- ${issue.message}`).join("\n");
-  throw new Error(`Invalid environment configuration:\n${details}`);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => `- ${issue.message}`).join("\n");
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+
+  return parsed.data;
 }
 
-export const env = parsed.data;
+export const env = parseEnv(process.env);
