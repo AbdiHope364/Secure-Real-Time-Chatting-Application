@@ -3,6 +3,7 @@ import { prisma } from "@securechat/database";
 import { env } from "./config/env";
 import { authRouter } from "./modules/auth/auth.routes";
 import { AuthService } from "./modules/auth/auth.service";
+import { GmailPasswordResetDelivery } from "./modules/auth/gmail-password-reset.delivery";
 import { sessionsRouter } from "./modules/sessions/sessions.routes";
 import { privacyRouter } from "./modules/privacy/privacy.routes";
 import { avatarRouter } from "./modules/users/avatar.routes";
@@ -16,7 +17,23 @@ type AppDependencies = {
   blockedIds?: (userId: string) => Promise<string[]>;
 };
 
-export function createApp(authService = new AuthService(prisma), dependencies: AppDependencies = {}) {
+function createAuthService() {
+  if (!env.GMAIL_SMTP_USER || !env.GMAIL_SMTP_APP_PASSWORD || !env.GMAIL_FROM_ADDRESS) {
+    return new AuthService(prisma);
+  }
+
+  return new AuthService(
+    prisma,
+    new GmailPasswordResetDelivery({
+      smtpUser: env.GMAIL_SMTP_USER,
+      smtpAppPassword: env.GMAIL_SMTP_APP_PASSWORD,
+      fromAddress: env.GMAIL_FROM_ADDRESS,
+      passwordResetUrl: env.PASSWORD_RESET_URL,
+    }),
+  );
+}
+
+export function createApp(authService = createAuthService(), dependencies: AppDependencies = {}) {
   const db = dependencies.db ?? prisma;
   const blockedIds = dependencies.blockedIds ?? noBlockedIds;
   const app = express();

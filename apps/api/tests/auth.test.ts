@@ -1,11 +1,13 @@
 import type { PrismaClient } from "@prisma/client";
 import { once } from "node:events";
 import express, { type Express, type Router } from "express";
+import nodemailer from "nodemailer";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
 import { DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
+import { buildPasswordResetUrl, createGmailSmtpTransport, GmailPasswordResetDelivery } from "../src/modules/auth/gmail-password-reset.delivery";
 import { env } from "../src/config/env";
 import { privacyRouter } from "../src/modules/privacy/privacy.routes";
 import { avatarRouter } from "../src/modules/users/avatar.routes";
@@ -81,6 +83,61 @@ describe("password and session primitives", () => {
     expect(Buffer.from(token, "base64url")).toHaveLength(32);
     expect(tokenHash).toHaveLength(32);
     expect(hashToken(token).equals(tokenHash)).toBe(true);
+  });
+});
+
+describe("Gmail password-reset delivery", () => {
+  const config = {
+    smtpUser: "securechat.sender@gmail.com",
+    smtpAppPassword: "a".repeat(16),
+    fromAddress: "securechat.sender@gmail.com",
+    passwordResetUrl: "https://securechat.example/reset-password?source=email&token=old-token",
+  };
+
+  test("builds a reset URL with URL APIs and replaces an existing token parameter", () => {
+    const resetUrl = new URL(buildPasswordResetUrl(config.passwordResetUrl, "reset-token_-"));
+    expect(resetUrl.origin).toBe("https://securechat.example");
+    expect(resetUrl.pathname).toBe("/reset-password");
+    expect(resetUrl.searchParams.get("source")).toBe("email");
+    expect(resetUrl.searchParams.get("token")).toBe("reset-token_-");
+  });
+
+  test("uses Gmail SMTPS and sends only reset-email content to the transport", async () => {
+    const sendMail = vi.fn().mockResolvedValue({ messageId: "message-1" });
+    const delivery = new GmailPasswordResetDelivery(config, { sendMail } as never);
+    const token = "reset-token_-";
+    await delivery.deliver({ email: "alice@example.com", token, expiresAt: new Date("2027-01-01T00:00:00.000Z") });
+
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: config.fromAddress,
+        to: "alice@example.com",
+        subject: "Reset your SecureChat password",
+        text: expect.stringContaining("https://securechat.example/reset-password?source=email&token=reset-token_-"),
+      }),
+    );
+    const message = sendMail.mock.calls[0][0];
+    expect(JSON.stringify(message)).not.toContain(config.smtpAppPassword);
+    expect(message).not.toHaveProperty("auth");
+  });
+
+  test("configures Gmail SMTP with implicit TLS on port 465", () => {
+    const createTransport = vi.spyOn(nodemailer, "createTransport");
+    createGmailSmtpTransport(config);
+    expect(createTransport).toHaveBeenCalledWith({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user: config.smtpUser, pass: config.smtpAppPassword },
+    });
+    createTransport.mockRestore();
+  });
+
+  test("propagates SMTP failures so AuthService can consume the issued token", async () => {
+    const delivery = new GmailPasswordResetDelivery(config, {
+      sendMail: vi.fn().mockRejectedValue(new Error("SMTP unavailable")),
+    } as never);
+    await expect(delivery.deliver({ email: "alice@example.com", token: "reset-token_-", expiresAt: new Date() })).rejects.toThrow("SMTP unavailable");
   });
 });
 

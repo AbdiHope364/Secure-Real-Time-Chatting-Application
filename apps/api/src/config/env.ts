@@ -10,7 +10,8 @@ if (envPath) {
   dotenv.config({ path: envPath });
 }
 
-const schema = z.object({
+const schema = z
+  .object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
   DATABASE_URL: z
@@ -37,11 +38,48 @@ const schema = z.object({
     .default("securechat_session"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 31).default(24 * 7),
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(24 * 60).default(30),
-  TRUST_PROXY: z
-    .enum(["false", "1"])
-    .default("false")
-    .transform((value) => (value === "1" ? 1 : false)),
-});
+    TRUST_PROXY: z
+      .enum(["false", "1"])
+      .default("false")
+      .transform((value) => (value === "1" ? 1 : false)),
+    GMAIL_SMTP_USER: z.string().trim().email().max(254).optional(),
+    GMAIL_SMTP_APP_PASSWORD: z.string().min(16).max(128).regex(/^\S+$/, "GMAIL_SMTP_APP_PASSWORD must not contain whitespace").optional(),
+    GMAIL_FROM_ADDRESS: z.string().trim().email().max(254).optional(),
+    PASSWORD_RESET_URL: z.string().url().default("http://localhost:3000/reset-password"),
+  })
+  .superRefine((value, context) => {
+    const smtpFields = ["GMAIL_SMTP_USER", "GMAIL_SMTP_APP_PASSWORD", "GMAIL_FROM_ADDRESS"] as const;
+    const configuredFields = smtpFields.filter((field) => value[field] !== undefined);
+    const requiresSmtp = value.NODE_ENV === "production";
+
+    if (requiresSmtp || configuredFields.length > 0) {
+      for (const field of smtpFields) {
+        if (value[field] === undefined) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} is required when Gmail password-reset delivery is configured`,
+          });
+        }
+      }
+    }
+
+    const resetUrl = new URL(value.PASSWORD_RESET_URL);
+    if (resetUrl.username || resetUrl.password || resetUrl.hash) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PASSWORD_RESET_URL"],
+        message: "PASSWORD_RESET_URL must not contain credentials or a fragment",
+      });
+    }
+    if (value.NODE_ENV === "production" && resetUrl.protocol !== "https:") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PASSWORD_RESET_URL"],
+        message: "PASSWORD_RESET_URL must use https in production",
+      });
+    }
+  });
 
 const parsed = schema.safeParse(process.env);
 

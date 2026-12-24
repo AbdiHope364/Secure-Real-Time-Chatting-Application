@@ -46,4 +46,4 @@ Future Socket.IO handshake authentication must call the same `AuthService.valida
 
 ## Reset delivery
 
-The password-reset delivery adapter is intentionally unconfigured. The request endpoint does not claim an email was sent. A provider implementation must receive the raw token only at delivery time and must never log it.
+Password-reset delivery uses Gmail SMTP over TLS (`smtp.gmail.com:465`) when `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD`, and `GMAIL_FROM_ADDRESS` are configured. The reset link is built from `PASSWORD_RESET_URL` and the raw token only at delivery time; it must never be logged or stored. If SMTP delivery fails, the issued reset token is consumed and cannot be used. In production, Gmail settings and an HTTPS reset URL are required at startup.
