@@ -25,6 +25,16 @@ function CancelAccountDeletionForm() {
   const [completed, setCompleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  if (!deletionRequested) {
+    return (
+      <main className="mx-auto max-w-md space-y-4 p-6">
+        <h1 className="text-2xl font-semibold">Cancellation unavailable</h1>
+        <p>Cancellation is available immediately after an eligible account-deletion request.</p>
+        <Link className="inline-block rounded border px-4 py-2" href="/login">Go to login</Link>
+      </main>
+    );
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
