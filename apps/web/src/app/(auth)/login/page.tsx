@@ -106,6 +106,9 @@ export default function LoginPage() {
       <p>
         Need an account? <Link className="underline" href="/register">Register</Link>
       </p>
+      <p>
+        Forgot your password? <Link className="underline" href="/forgot-password">Reset it</Link>
+      </p>
     </main>
   );
 }
