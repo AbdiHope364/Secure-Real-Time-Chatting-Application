@@ -109,6 +109,9 @@ export default function LoginPage() {
       <p>
         Forgot your password? <Link className="underline" href="/forgot-password">Reset it</Link>
       </p>
+      <p>
+        Need to cancel a pending deletion? <Link className="underline" href="/cancel-account-deletion">Cancel deletion</Link>
+      </p>
     </main>
   );
 }
