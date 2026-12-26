@@ -25,8 +25,8 @@ function ResetPasswordForm() {
     event.preventDefault();
     if (!validToken || submitting) return;
 
-    if (newPassword.length < 12 || newPassword.length > 128) {
-      setMessage('Use a password between 12 and 128 characters.');
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      setMessage('Use a password between 8 and 128 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -84,7 +84,7 @@ function ResetPasswordForm() {
             className="block w-full rounded border p-2"
             type="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={8}
             maxLength={128}
             required
             disabled={!validToken}
@@ -102,7 +102,7 @@ function ResetPasswordForm() {
             className="block w-full rounded border p-2"
             type="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={8}
             maxLength={128}
             required
             disabled={!validToken}

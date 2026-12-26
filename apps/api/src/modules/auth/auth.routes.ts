@@ -79,7 +79,7 @@ export function authRouter(authService: AuthService) {
     }
 
     try {
-      const user = await authService.authenticate(body.data.email, body.data.password);
+      const user = await authService.authenticate(body.data.identifier, body.data.password);
       if (!user) {
         res.status(401).json({ error: "Invalid email or password" });
         return;

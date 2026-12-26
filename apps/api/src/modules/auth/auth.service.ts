@@ -108,8 +108,16 @@ export class AuthService {
     throw new Error("Unable to register account");
   }
 
-  async authenticate(email: string, password: string) {
-    const user = await this.db.user.findUnique({ where: { emailNormalized: normalizeIdentifier(email) } });
+  async authenticate(identifier: string, password: string) {
+    const identifierNormalized = normalizeIdentifier(identifier);
+    const user = await this.db.user.findFirst({
+      where: {
+        OR: [
+          { emailNormalized: identifierNormalized },
+          { usernameNormalized: identifierNormalized },
+        ],
+      },
+    });
     const passwordMatches = user
       ? await verifyPassword(user.passwordHash, password)
       : await verifyPassword(await getDummyPasswordHash(), password);

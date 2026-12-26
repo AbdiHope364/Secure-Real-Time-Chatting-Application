@@ -7,14 +7,14 @@ import { useAuthSession } from '../../../components/auth-session-provider';
 import { apiFetch } from '../../../lib/api';
 
 type LoginForm = {
-  email: string;
+  identifier: string;
   password: string;
 };
 
 export default function LoginPage() {
   const router = useRouter();
   const { refreshSession } = useAuthSession();
-  const [form, setForm] = useState<LoginForm>({ email: '', password: '' });
+  const [form, setForm] = useState<LoginForm>({ identifier: '', password: '' });
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -22,9 +22,11 @@ export default function LoginPage() {
     event.preventDefault();
     if (submitting) return;
 
-    const email = form.email.trim();
-    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || form.password.length < 1 || form.password.length > 128) {
-      setMessage('Enter a valid email address and password.');
+    const identifier = form.identifier.trim();
+    const isEmail = identifier.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
+    const isUsername = /^[A-Za-z0-9_]{3,32}$/.test(identifier);
+    if ((!isEmail && !isUsername) || form.password.length < 1 || form.password.length > 128) {
+      setMessage('Enter your email address or username and password.');
       return;
     }
 
@@ -34,7 +36,7 @@ export default function LoginPage() {
       const response = await apiFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password: form.password }),
+        body: JSON.stringify({ identifier, password: form.password }),
       });
 
       if (response.status === 200) {
@@ -45,7 +47,7 @@ export default function LoginPage() {
         }
         setMessage('We could not verify your session. Please try again.');
       } else if (response.status === 401) {
-        setMessage('Invalid email or password.');
+        setMessage('Invalid email, username, or password.');
       } else if (response.status === 403) {
         setMessage('Your sign-in request was not accepted. Please try again.');
       } else if (response.status === 429) {
@@ -66,16 +68,16 @@ export default function LoginPage() {
 
       <form className="space-y-4" onSubmit={submit} noValidate>
         <label className="block">
-          Email
+          Email or username
           <input
             className="block w-full rounded border p-2"
-            type="email"
-            autoComplete="email"
+            type="text"
+            autoComplete="username"
             maxLength={254}
             required
-            value={form.email}
+            value={form.identifier}
             onChange={(event) => {
-              setForm((current) => ({ ...current, email: event.target.value }));
+              setForm((current) => ({ ...current, identifier: event.target.value }));
               setMessage('');
             }}
           />

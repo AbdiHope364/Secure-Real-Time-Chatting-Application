@@ -13,7 +13,7 @@ All state-changing cookie-authenticated requests must send an `Origin` exactly e
 | Endpoint | Request | Success | Errors |
 | --- | --- | --- | --- |
 | `POST /api/auth/register` | `fullName`, `username`, `email`, `password`, `acceptedDataCollectionNotice: true` | `201 { user }` | `400`, `409`, `429` |
-| `POST /api/auth/login` | `email`, `password` | `200 { user }` plus session cookie | generic `401`, `403`, `429` |
+| `POST /api/auth/login` | `identifier` (email or username), `password` | `200 { user }` plus session cookie | generic `401`, `403`, `429` |
 | `POST /api/auth/logout` | Cookie | `204`, cookie cleared | `401`, `403` |
 | `GET /api/auth/session` | Cookie | `200 { session }` | `401` |
 | `POST /api/auth/password/change` | Cookie, `currentPassword`, `newPassword` | `204`, all sessions revoked, cookie cleared | `400`, `401`, `403`, `429` |
@@ -21,6 +21,8 @@ All state-changing cookie-authenticated requests must send an `Origin` exactly e
 | `POST /api/auth/password-reset/confirm` | `token`, `newPassword` | `204`, sessions revoked, cookie cleared | generic `400`, `403`, `429` |
 
 `GET /api/auth/registration-notice` returns the registration data-collection notice.
+
+Passwords used for registration, password changes, and password resets must be 8–128 characters. Login continues to accept the legacy `{ email, password }` request body as a compatibility alias for an email identifier.
 
 ## Session-management endpoints
 

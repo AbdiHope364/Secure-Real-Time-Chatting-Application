@@ -9,6 +9,7 @@ import { hashPassword, verifyPassword } from "../src/modules/auth/password.servi
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
 import { buildPasswordResetUrl, createGmailSmtpTransport, GmailPasswordResetDelivery } from "../src/modules/auth/gmail-password-reset.delivery";
 import { env, parseEnv } from "../src/config/env";
+import { loginSchema, passwordChangeSchema, passwordResetConfirmSchema, registerSchema } from "../src/modules/auth/auth.schema";
 import { privacyRouter } from "../src/modules/privacy/privacy.routes";
 import { avatarRouter } from "../src/modules/users/avatar.routes";
 import { searchRouter } from "../src/modules/users/search.routes";
@@ -87,6 +88,27 @@ describe("password and session primitives", () => {
     expect(Buffer.from(token, "base64url")).toHaveLength(32);
     expect(tokenHash).toHaveLength(32);
     expect(hashToken(token).equals(tokenHash)).toBe(true);
+  });
+});
+
+describe("authentication validation", () => {
+  test("accepts email and username login identifiers, including the legacy email payload", () => {
+    expect(loginSchema.safeParse({ identifier: "Alice_1", password: "password" }).data).toEqual({ identifier: "Alice_1", password: "password" });
+    expect(loginSchema.safeParse({ identifier: "alice@example.com", password: "password" }).data).toEqual({ identifier: "alice@example.com", password: "password" });
+    expect(loginSchema.safeParse({ email: "alice@example.com", password: "password" }).data).toEqual({ identifier: "alice@example.com", password: "password" });
+    expect(loginSchema.safeParse({ identifier: "not a valid identifier", password: "password" }).success).toBe(false);
+  });
+
+  test("enforces an eight-character minimum for registration, password changes, and resets", () => {
+    const token = createSessionToken().token;
+    const registration = { fullName: "Alice", username: "alice", email: "alice@example.com", acceptedDataCollectionNotice: true };
+
+    expect(registerSchema.safeParse({ ...registration, password: "password" }).success).toBe(true);
+    expect(registerSchema.safeParse({ ...registration, password: "seven77" }).success).toBe(false);
+    expect(passwordChangeSchema.safeParse({ currentPassword: "old-password", newPassword: "password" }).success).toBe(true);
+    expect(passwordChangeSchema.safeParse({ currentPassword: "old-password", newPassword: "seven77" }).success).toBe(false);
+    expect(passwordResetConfirmSchema.safeParse({ token, newPassword: "password" }).success).toBe(true);
+    expect(passwordResetConfirmSchema.safeParse({ token, newPassword: "seven77" }).success).toBe(false);
   });
 });
 
@@ -271,6 +293,26 @@ describe("AuthService", () => {
     await expect(service.validateSession(token)).resolves.toBeNull();
   });
 
+  test("authenticates the matching account by email or username without mixing identities", async () => {
+    const aliceHash = await hashPassword("alice-password");
+    const bobHash = await hashPassword("bob-password");
+    const findFirst = vi.fn(({ where }) => {
+      const normalized = where.OR[0].emailNormalized;
+      if (normalized === "alice@example.com") return { id: "alice", passwordHash: aliceHash, accountStatus: "ACTIVE" };
+      if (normalized === "bob_user") return { id: "bob", passwordHash: bobHash, accountStatus: "ACTIVE" };
+      return null;
+    });
+    const service = new AuthService({ user: { findFirst } } as unknown as PrismaClient);
+
+    await expect(service.authenticate(" Alice@Example.com ", "alice-password")).resolves.toMatchObject({ id: "alice" });
+    await expect(service.authenticate("Bob_User", "bob-password")).resolves.toMatchObject({ id: "bob" });
+    await expect(service.authenticate("alice@example.com", "bob-password")).resolves.toBeNull();
+    await expect(service.authenticate("unknown_user", "alice-password")).resolves.toBeNull();
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [{ emailNormalized: "bob_user" }, { usernameNormalized: "bob_user" }] },
+    }));
+  });
+
   test("scopes session revocation to the authenticated user", async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const service = new AuthService({ session: { updateMany } } as unknown as PrismaClient);
@@ -431,15 +473,18 @@ describe("AuthService", () => {
 
   test("rejects pending-deletion accounts across authentication and reset issuance", async () => {
     const passwordHash = await hashPassword("correct horse battery staple");
-    const findUnique = vi.fn()
+    const findFirst = vi.fn()
       .mockResolvedValueOnce({ passwordHash, accountStatus: "PENDING_DELETION" })
+      .mockResolvedValueOnce({ passwordHash, accountStatus: "PENDING_DELETION" });
+    const findUnique = vi.fn()
       .mockResolvedValueOnce({ accountStatus: "PENDING_DELETION" })
       .mockResolvedValueOnce({ id: "user-1", email: "alice@example.com", accountStatus: "PENDING_DELETION" });
     const transaction = vi.fn();
     const deliver = vi.fn();
-    const service = new AuthService({ user: { findUnique }, $transaction: transaction } as unknown as PrismaClient, { deliver });
+    const service = new AuthService({ user: { findFirst, findUnique }, $transaction: transaction } as unknown as PrismaClient, { deliver });
 
     await expect(service.authenticate("alice@example.com", "correct horse battery staple")).resolves.toBeNull();
+    await expect(service.authenticate("alice", "correct horse battery staple")).resolves.toBeNull();
     await expect(service.createSession("user-1")).rejects.toBeInstanceOf(AccountNotActiveError);
     await service.requestPasswordReset("alice@example.com");
     expect(transaction).not.toHaveBeenCalled();
@@ -553,7 +598,7 @@ describe("auth HTTP routes", () => {
 
   test("uses generic login failures and keeps session tokens out of response bodies", async () => {
     const auth = authStub();
-    auth.authenticate.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "user-1", fullName: "Alice", username: "alice" });
+    auth.authenticate.mockResolvedValueOnce(null).mockResolvedValue({ id: "user-1", fullName: "Alice", username: "alice" });
     auth.createSession.mockResolvedValue({ token: "raw-session-token", expiresAt: new Date(Date.now() + 60_000) });
     await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
       const invalid = await request(baseUrl, "/api/auth/login", {
@@ -565,13 +610,54 @@ describe("auth HTTP routes", () => {
 
       const valid = await request(baseUrl, "/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: "alice@example.com", password: "correct horse battery staple" }),
+        body: JSON.stringify({ identifier: "alice", password: "correct horse battery staple" }),
       });
       expect(valid.status).toBe(200);
       const body = await valid.text();
       expect(body).not.toContain("raw-session-token");
       expect(valid.headers.get("set-cookie")).toContain("HttpOnly");
       expect(valid.headers.get("set-cookie")).toContain("SameSite=Lax");
+      expect(auth.authenticate).toHaveBeenNthCalledWith(1, "alice@example.com", "wrong password");
+      expect(auth.authenticate).toHaveBeenNthCalledWith(2, "alice", "correct horse battery staple");
+
+      const legacyEmail = await request(baseUrl, "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: "alice@example.com", password: "correct horse battery staple" }),
+      });
+      expect(legacyEmail.status).toBe(200);
+      expect(auth.authenticate).toHaveBeenNthCalledWith(3, "alice@example.com", "correct horse battery staple");
+    });
+  });
+
+  test("uses the eight-character password boundary for registration, password changes, and resets", async () => {
+    const auth = authStub();
+    auth.register.mockResolvedValue({ id: "user-1" });
+    auth.validateSession.mockResolvedValue({ sessionId: "session-1", userId: "user-1", username: "alice", expiresAt: new Date(Date.now() + 60_000) });
+    const token = createSessionToken().token;
+    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+      const registration = { fullName: "Alice", username: "alice", email: "alice@example.com", acceptedDataCollectionNotice: true };
+      expect((await request(baseUrl, "/api/auth/register", { method: "POST", body: JSON.stringify({ ...registration, password: "password" }) })).status).toBe(201);
+      expect((await request(baseUrl, "/api/auth/register", { method: "POST", body: JSON.stringify({ ...registration, password: "seven77" }) })).status).toBe(400);
+
+      expect((await request(baseUrl, "/api/auth/password/change", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ currentPassword: "old-password", newPassword: "password" }),
+      })).status).toBe(204);
+      expect((await request(baseUrl, "/api/auth/password/change", {
+        method: "POST",
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=token` },
+        body: JSON.stringify({ currentPassword: "old-password", newPassword: "seven77" }),
+      })).status).toBe(400);
+
+      expect((await request(baseUrl, "/api/auth/password-reset/confirm", {
+        method: "POST",
+        body: JSON.stringify({ token, newPassword: "password" }),
+      })).status).toBe(204);
+      expect((await request(baseUrl, "/api/auth/password-reset/confirm", {
+        method: "POST",
+        body: JSON.stringify({ token, newPassword: "seven77" }),
+      })).status).toBe(400);
     });
   });
 
@@ -607,16 +693,20 @@ describe("auth HTTP routes", () => {
     });
   });
 
-  test("rate limits repeated login attempts", async () => {
-    const auth = authStub();
-    auth.authenticate.mockResolvedValue(null);
-    await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
-      const payload = JSON.stringify({ email: "alice@example.com", password: "wrong password" });
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(401);
-      }
-      expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(429);
-    });
+  test("rate limits repeated email and username login attempts", async () => {
+    for (const payload of [
+      JSON.stringify({ identifier: "alice@example.com", password: "wrong password" }),
+      JSON.stringify({ identifier: "alice", password: "wrong password" }),
+    ]) {
+      const auth = authStub();
+      auth.authenticate.mockResolvedValue(null);
+      await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(401);
+        }
+        expect((await request(baseUrl, "/api/auth/login", { method: "POST", body: payload })).status).toBe(429);
+      });
+    }
   });
 
   test("lists safe active-session metadata and marks the current session", async () => {

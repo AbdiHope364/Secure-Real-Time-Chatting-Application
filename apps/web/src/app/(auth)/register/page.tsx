@@ -44,8 +44,8 @@ function validate(form: RegistrationForm): FieldErrors {
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     errors.email = 'Enter a valid email address of up to 254 characters.';
   }
-  if (form.password.length < 12 || form.password.length > 128) {
-    errors.password = 'Use a password between 12 and 128 characters.';
+  if (form.password.length < 8 || form.password.length > 128) {
+    errors.password = 'Use a password between 8 and 128 characters.';
   }
   if (form.password !== form.confirmPassword) {
     errors.confirmPassword = 'Passwords do not match.';
@@ -215,7 +215,7 @@ export default function RegisterPage() {
             className="block w-full rounded border p-2"
             type="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={8}
             maxLength={128}
             required
             value={form.password}
@@ -232,7 +232,7 @@ export default function RegisterPage() {
             className="block w-full rounded border p-2"
             type="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={8}
             maxLength={128}
             required
             value={form.confirmPassword}
