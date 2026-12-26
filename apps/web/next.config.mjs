@@ -41,6 +41,10 @@ const internalApiUrl = getInternalApiUrl();
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
+  // Keep development's incrementally compiled artifacts separate from a
+  // production build. `next dev` and `next build` emit incompatible server
+  // runtimes, so sharing `.next` can leave old route chunks behind.
+  distDir: process.env.NODE_ENV === "production" ? ".next" : ".next-dev",
   async rewrites() {
     return [
       {
