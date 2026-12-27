@@ -9,6 +9,14 @@ const { loadEnvConfig } = nextEnv;
 // values supplied by the deployment environment take precedence over this file.
 loadEnvConfig(resolve(webDirectory, "../.."));
 
+const securityHeaders = [
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+];
+
 function getInternalApiUrl() {
   const value = process.env.INTERNAL_API_URL;
 
@@ -41,10 +49,15 @@ const internalApiUrl = getInternalApiUrl();
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
+  output: "standalone",
+  outputFileTracingRoot: resolve(webDirectory, "../.."),
   // Keep development's incrementally compiled artifacts separate from a
   // production build. `next dev` and `next build` emit incompatible server
   // runtimes, so sharing `.next` can leave old route chunks behind.
   distDir: process.env.NODE_ENV === "production" ? ".next" : ".next-dev",
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   async rewrites() {
     return [
       {

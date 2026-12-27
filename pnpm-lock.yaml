@@ -78,6 +78,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@next/env':
+        specifier: ^15.5.31
+        version: 15.5.31
       next:
         specifier: '15'
         version: 15.5.31(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
