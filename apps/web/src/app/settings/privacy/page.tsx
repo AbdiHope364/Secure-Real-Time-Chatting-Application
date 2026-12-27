@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { apiFetch } from '../../../lib/api';
 
 type Settings = Record<string, string | boolean>;
 
@@ -21,16 +22,15 @@ export default function PrivacySettingsPage() {
     const [message, setMessage] = useState('');
 
     useEffect(() => {
-        fetch('/api/privacy', { credentials: 'include' })
+        apiFetch('/api/privacy')
             .then((res) => (res.ok ? res.json() : Promise.reject()))
             .then(setSettings)
             .catch(() => setMessage('Could not load your settings.'));
     }, []);
 
     async function change(key: string, value: string | boolean) {
-        const res = await fetch('/api/privacy', {
+        const res = await apiFetch('/api/privacy', {
             method: 'PATCH',
-            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ [key]: value }),
         }).catch(() => null);
@@ -76,6 +76,7 @@ export default function PrivacySettingsPage() {
             ))}
 
             <p role="status">{message}</p>
+
         </main>
     );
 }

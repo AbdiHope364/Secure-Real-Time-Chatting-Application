@@ -2,10 +2,12 @@ node_modules/
 .pnpm-store/
 .turbo/
 .next/
+.next-dev/
 dist/
 coverage/
 .env
-.env.local
+.env.*
+!.env.example
 *.log
 .DS_Store
 storage/
