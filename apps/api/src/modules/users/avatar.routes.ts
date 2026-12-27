@@ -1,13 +1,15 @@
-import { unlink } from 'node:fs/promises';
-import path from 'node:path';
-import { Router, type Request, type RequestHandler } from 'express';
-import rateLimit from 'express-rate-limit';
+import { Router, type RequestHandler } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { authenticate } from '../../middleware/authenticate';
+import { requireSameOrigin } from '../../middleware/csrf';
+import type { AuthService } from '../auth/auth.service';
 import { canView, type Audience } from '../privacy/privacy.service';
-import { AVATAR_DIR, saveAvatar, upload } from './avatar.service';
-
-type AuthRequest = Request & { userId?: string };
+import { AVATAR_DIR, deleteAvatarFile, saveAvatar, upload } from './avatar.service';
 
 type AvatarStore = {
+    user: {
+        findFirst(args: { where: { id: string; accountStatus: 'ACTIVE' }; select: { id: true } }): Promise<{ id: string } | null>;
+    };
     profile: {
         findUnique(args: { where: { userId: string } }): Promise<{ avatarFile: string | null } | null>;
         upsert(args: {
@@ -21,14 +23,6 @@ type AvatarStore = {
     };
 };
 
-const requireLogin: RequestHandler = (req, res, next) => {
-    if (!(req as AuthRequest).userId) {
-        res.sendStatus(401);
-        return;
-    }
-    next();
-};
-
 const receiveFile: RequestHandler = (req, res, next) => {
     upload.single('avatar')(req, res, (error: unknown) => {
         if (error) {
@@ -39,17 +33,13 @@ const receiveFile: RequestHandler = (req, res, next) => {
     });
 };
 
-async function removeFile(fileName?: string | null) {
-    if (!fileName) return;
-    await unlink(path.join(AVATAR_DIR, path.basename(fileName))).catch(() => { });
-}
-
-export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Promise<string[]>) {
+export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Promise<string[]>, authService: AuthService) {
     const router = Router();
     const limiter = rateLimit({ windowMs: 60_000, limit: 5 });
+    router.use(authenticate(authService));
 
-    router.put('/me/avatar', requireLogin, limiter, receiveFile, async (req, res) => {
-        const userId = (req as AuthRequest).userId!;
+    router.put('/me/avatar', requireSameOrigin, limiter, receiveFile, async (req, res) => {
+        const userId = req.auth!.userId;
         if (!req.file) {
             res.status(400).json({ error: 'No file sent' });
             return;
@@ -67,30 +57,35 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
             update: { avatarFile },
             create: { userId, avatarFile },
         });
-        await removeFile(old?.avatarFile);
+        await deleteAvatarFile(old?.avatarFile).catch(() => { });
         res.sendStatus(204);
     });
 
-    router.delete('/me/avatar', requireLogin, async (req, res) => {
-        const userId = (req as AuthRequest).userId!;
+    router.delete('/me/avatar', requireSameOrigin, async (req, res) => {
+        const userId = req.auth!.userId;
         const old = await db.profile.findUnique({ where: { userId } });
         await db.profile.upsert({
             where: { userId },
             update: { avatarFile: null },
             create: { userId, avatarFile: null },
         });
-        await removeFile(old?.avatarFile);
+        await deleteAvatarFile(old?.avatarFile).catch(() => { });
         res.sendStatus(204);
     });
 
-    router.get('/:id/avatar', requireLogin, async (req, res) => {
-        const viewerId = (req as AuthRequest).userId!;
+    router.get('/:id/avatar', async (req, res) => {
+        const viewerId = req.auth!.userId;
         const ownerId = String(req.params.id);
         const hidden = await blockedIds(viewerId);
+        const owner = hidden.includes(ownerId) ? null : await db.user.findFirst({ where: { id: ownerId, accountStatus: 'ACTIVE' }, select: { id: true } });
+        if (!owner) {
+            res.sendStatus(404);
+            return;
+        }
         const settings = await db.privacySetting.findUnique({ where: { userId: ownerId } });
         const audience = settings?.profileVisibility ?? 'CONTACTS';
         const profile = await db.profile.findUnique({ where: { userId: ownerId } });
-        if (hidden.includes(ownerId) || !canView(audience, ownerId === viewerId) || !profile?.avatarFile) {
+        if (!canView(audience, ownerId === viewerId) || !profile?.avatarFile) {
             res.sendStatus(404);
             return;
         }
