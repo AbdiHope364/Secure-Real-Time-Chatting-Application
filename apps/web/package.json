@@ -7,7 +7,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@next/env": "^15.5.31",
+    "@next/env": "^16.5.3",
     "@securechat/shared": "workspace:*",
     "next": "15",
     "react": "19",

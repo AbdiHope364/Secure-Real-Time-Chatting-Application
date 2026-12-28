@@ -82,8 +82,8 @@ importers:
   apps/web:
     dependencies:
       '@next/env':
-        specifier: ^15.5.31
-        version: 15.5.31
+        specifier: ^16.5.3
+        version: 16.5.3
       '@securechat/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -457,6 +457,9 @@ packages:
 
   '@next/env@15.5.31':
     resolution: {integrity: sha512-hsEUOqY3FtKt1HmWTk5EI2yZxpRRhd+wEAC6GFIX1wvXEN5hoR/EHG4htj/9dM00GTsdzRe64p1vzjUXQFKCTg==}
+
+  '@next/env@16.5.3':
+    resolution: {integrity: sha512-nbG6LWUHzmaOmclRdHMWDlSUXqnCcYGlnDjSWCWt5YeuKNsRec3GQaBuG6mdK1lDYPnGTm6eurl7qbI4rwadwA==}
 
   '@next/swc-darwin-arm64@15.5.31':
     resolution: {integrity: sha512-k8mDTxMWneSLCAsiUk9a+2pFjkKyAScZsrQLftMrwK5+7NU0NkjnCs7EdWJRIM5QbVMhTuJDpBTzAweVq6M46w==}
@@ -1797,6 +1800,8 @@ snapshots:
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
   '@next/env@15.5.31': {}
+
+  '@next/env@16.5.3': {}
 
   '@next/swc-darwin-arm64@15.5.31':
     optional: true
