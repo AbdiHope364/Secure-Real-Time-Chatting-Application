@@ -26,6 +26,7 @@
     "@types/node": "26",
     "@types/supertest": "6",
     "supertest": "7",
+    "tsx": "^4.20.5",
     "vitest": "^4.1.12"
   }
 }

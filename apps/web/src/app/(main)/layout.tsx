@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuthSession } from '../../components/auth-session-provider';
 
 function LogoutButton() {
@@ -25,6 +26,7 @@ function LogoutButton() {
 
 export default function MainLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { session, loading } = useAuthSession();
 
   useEffect(() => {
@@ -35,11 +37,54 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   if (!session) return null;
 
   return (
-    <>
-      <header className="flex items-center justify-end p-4">
-        <LogoutButton />
-      </header>
-      {children}
-    </>
+    <div className="app-shell">
+      <aside className="sidebar" aria-label="SecureChat navigation">
+        <div className="brand-row">
+          <Link className="brand" href="/chats" aria-label="SecureChat chats">
+            <span className="brand-mark" aria-hidden="true">S</span>
+            <span>SecureChat</span>
+          </Link>
+          <Link className="icon-button" href="/groups/new" aria-label="Create group">+</Link>
+        </div>
+
+        <label className="conversation-search">
+          <span className="sr-only">Search conversations</span>
+          <input type="search" placeholder="Search conversations" />
+        </label>
+
+        <nav className="conversation-nav" aria-label="Conversations">
+          <Link className={pathname === '/chats/maya' ? 'conversation active' : 'conversation'} href="/chats/maya">
+            <span className="avatar" aria-hidden="true">MC</span>
+            <span className="conversation-copy">
+              <span className="conversation-name">Maya Chen <span className="online-dot" title="Online" /></span>
+              <span className="conversation-preview">The new session is ready.</span>
+            </span>
+            <span className="unread-badge" aria-label="2 unread messages">2</span>
+          </Link>
+          <Link className={pathname === '/chats/security-team' ? 'conversation active' : 'conversation'} href="/chats/security-team">
+            <span className="avatar group-avatar" aria-hidden="true">ST</span>
+            <span className="conversation-copy">
+              <span className="conversation-name">Security team</span>
+              <span className="conversation-preview">Amina: I added the review notes.</span>
+            </span>
+          </Link>
+          <Link className={pathname === '/chats/leo' ? 'conversation active' : 'conversation'} href="/chats/leo">
+            <span className="avatar" aria-hidden="true">LM</span>
+            <span className="conversation-copy">
+              <span className="conversation-name">Leo Martin <span className="online-dot" title="Online" /></span>
+              <span className="conversation-preview">See you tomorrow.</span>
+            </span>
+          </Link>
+        </nav>
+
+        <nav className="sidebar-footer" aria-label="Account">
+          <Link className="sidebar-link" href="/search">Search people</Link>
+          <Link className="sidebar-link" href="/profile">Profile</Link>
+          <Link className="sidebar-link" href="/settings/privacy">Privacy</Link>
+          <LogoutButton />
+        </nav>
+      </aside>
+      <section className="main-panel">{children}</section>
+    </div>
   );
 }

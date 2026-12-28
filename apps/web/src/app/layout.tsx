@@ -1,4 +1,5 @@
 import { AuthSessionProvider } from '../components/auth-session-provider';
+import './globals.css';
 
 export default function RootLayout({
   children,
