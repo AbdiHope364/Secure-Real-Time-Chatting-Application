@@ -21,11 +21,13 @@
         "name": "next"
       },
       {
-  "compilerOptions": {
+        "compilerOptions": {
+          "moduleResolution": "bundler"
+        }
+      }
+    ],
+    "esModuleInterop": true,
     "moduleResolution": "bundler"
-  }
-}
-    ]
   },
   "include": [
     "**/*.ts",
