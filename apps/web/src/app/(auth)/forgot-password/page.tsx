@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
+import { ArrowLeft, Shield } from 'lucide-react';
 import { apiFetch } from '../../../lib/api';
 
 const genericSuccessMessage = 'If an account matches this email, password-reset instructions will be sent if delivery is available.';
@@ -57,20 +58,22 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <main className="mx-auto max-w-md space-y-4 p-6">
-      <h1 className="text-2xl font-semibold">Reset your password</h1>
-      <p>Enter your email address and we will send reset instructions if delivery is available.</p>
+    <main className="auth-page"><section className="auth-card">
+      <Link className="auth-brand" href="/login"><span className="brand-mark"><Shield /></span><span className="auth-brand-copy"><strong>SecureChat</strong><span>Private conversations, honestly protected.</span></span></Link>
+      <h1>Reset your password</h1>
+      <p className="auth-subtitle">Enter your email address and we’ll send instructions if delivery is available.</p>
 
-      <form className="space-y-4" onSubmit={submit} noValidate>
-        <label className="block">
+      <form onSubmit={submit} noValidate>
+        <label className="field">
           Email
           <input
-            className="block w-full rounded border p-2"
+            className="form-input"
             type="email"
             autoComplete="email"
             maxLength={254}
             required
             value={email}
+            placeholder="Enter your email address"
             onChange={(event) => {
               setEmail(event.target.value);
               setSuccess(false);
@@ -79,15 +82,13 @@ export default function ForgotPasswordPage() {
           />
         </label>
 
-        <button className="rounded border px-4 py-2 disabled:opacity-50" type="submit" disabled={submitting}>
+        <button className="button-primary" type="submit" disabled={submitting}>
           {submitting ? 'Sending…' : 'Send reset instructions'}
         </button>
-        {message && <p role={success ? 'status' : 'alert'}>{message}</p>}
+        {message && <p className={success ? 'form-success' : 'form-error'} role={success ? 'status' : 'alert'}>{message}</p>}
       </form>
 
-      <p>
-        Remembered your password? <Link className="underline" href="/login">Sign in</Link>
-      </p>
-    </main>
+      <p className="auth-footer"><Link href="/login"><ArrowLeft aria-hidden="true" size={14} /> Back to sign in</Link></p>
+    </section></main>
   );
 }

@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { type FormEvent, Suspense, useState } from 'react';
+import { type FormEvent, Suspense, useEffect, useState } from 'react';
 import { apiFetch } from '../../../lib/api';
+import { AlertCircle, Shield, ShieldCheck } from 'lucide-react';
 
 type CancellationForm = {
   email: string;
@@ -24,14 +25,22 @@ function CancelAccountDeletionForm() {
   const [message, setMessage] = useState('');
   const [completed, setCompleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [scheduledDate, setScheduledDate] = useState('');
+
+  useEffect(() => {
+    if (!deletionRequested) return;
+    const date = new Date();
+    date.setDate(date.getDate() + 14);
+    setScheduledDate(date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }));
+  }, [deletionRequested]);
 
   if (!deletionRequested) {
     return (
-      <main className="mx-auto max-w-md space-y-4 p-6">
-        <h1 className="text-2xl font-semibold">Cancellation unavailable</h1>
-        <p>Cancellation is available immediately after an eligible account-deletion request.</p>
-        <Link className="inline-block rounded border px-4 py-2" href="/login">Go to login</Link>
-      </main>
+      <main className="auth-page"><section className="auth-card">
+        <Link className="auth-brand" href="/login"><span className="brand-mark"><Shield /></span><span className="auth-brand-copy"><strong>SecureChat</strong><span>Private conversations, honestly protected.</span></span></Link>
+        <h1>Cancellation unavailable</h1><p className="auth-subtitle">Cancellation is available right after an eligible account-deletion request.</p>
+        <Link className="button-primary" href="/login">Go to sign in</Link>
+      </section></main>
     );
   }
 
@@ -89,33 +98,35 @@ function CancelAccountDeletionForm() {
 
   if (completed) {
     return (
-      <main className="mx-auto max-w-md space-y-4 p-6">
-        <h1 className="text-2xl font-semibold">Cancellation request processed</h1>
-        <p>If this pending account was eligible, its deletion request has been cancelled. Please sign in again.</p>
-        <Link className="inline-block rounded border px-4 py-2" href="/login">Go to login</Link>
-      </main>
+      <main className="auth-page"><section className="auth-card">
+        <Link className="auth-brand" href="/login"><span className="brand-mark"><Shield /></span><span className="auth-brand-copy"><strong>SecureChat</strong><span>Private conversations, honestly protected.</span></span></Link>
+        <span className="empty-state-icon"><ShieldCheck /></span><h1>Request cancelled</h1>
+        <p className="auth-subtitle">If your account was eligible, deletion has been cancelled. Sign in again to continue.</p>
+        <Link className="button-primary" href="/login">Go to sign in</Link>
+      </section></main>
     );
   }
 
   return (
-    <main className="mx-auto max-w-md space-y-4 p-6">
-      <h1 className="text-2xl font-semibold">Cancel account deletion</h1>
-      <p>
-        You can cancel an eligible deletion request during its 14-day waiting period. This does not restore previous sessions; sign in again after cancellation.
-      </p>
-      {deletionRequested && <p role="status">Your deletion request was received. Your account is now deactivated.</p>}
+    <main className="auth-page">
+      <section className="auth-card">
+      <Link className="auth-brand" href="/login"><span className="brand-mark"><Shield /></span><span className="auth-brand-copy"><strong>SecureChat</strong><span>Private conversations, honestly protected.</span></span></Link>
+      <h1>Cancel account deletion</h1>
+      <p className="auth-subtitle">You can cancel during the 14-day waiting period. Previous sessions will not be restored.</p>
+      <div className="deletion-banner" role="status"><AlertCircle aria-hidden="true" /><span><strong>Deletion scheduled for {scheduledDate || 'in 14 days'}</strong><br />Your account is deactivated. Confirm your email and password below to cancel.</span></div>
 
-      <form className="space-y-4" onSubmit={submit} noValidate>
-        <label className="block">
+      <form onSubmit={submit} noValidate>
+        <label className="field">
           Email
           <input
-            className="block w-full rounded border p-2"
+            className="form-input"
             type="email"
             autoComplete="email"
             maxLength={254}
             required
             disabled={submitting}
             value={form.email}
+            placeholder="you@example.com"
             onChange={(event) => {
               setForm((current) => ({ ...current, email: event.target.value }));
               setMessage('');
@@ -123,16 +134,17 @@ function CancelAccountDeletionForm() {
           />
         </label>
 
-        <label className="block">
+        <label className="field">
           Password
           <input
-            className="block w-full rounded border p-2"
+            className="form-input"
             type="password"
             autoComplete="current-password"
             maxLength={128}
             required
             disabled={submitting}
             value={form.password}
+            placeholder="Your password"
             onChange={(event) => {
               setForm((current) => ({ ...current, password: event.target.value }));
               setMessage('');
@@ -140,7 +152,7 @@ function CancelAccountDeletionForm() {
           />
         </label>
 
-        <label className="flex gap-2">
+        <label className="checkbox-field">
           <input
             type="checkbox"
             required
@@ -154,11 +166,12 @@ function CancelAccountDeletionForm() {
           I confirm that I want to cancel my account deletion request.
         </label>
 
-        <button className="rounded border px-4 py-2 disabled:opacity-50" type="submit" disabled={submitting}>
+        <button className="button-primary" type="submit" disabled={submitting}>
           {submitting ? 'Cancelling deletion…' : 'Cancel deletion request'}
         </button>
-        {message && <p role="alert">{message}</p>}
+        {message && <p className="form-error" role="alert">{message}</p>}
       </form>
+      </section>
     </main>
   );
 }
