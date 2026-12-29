@@ -19,6 +19,8 @@ export default function SettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const isModerator = user?.role === "MODERATOR" || user?.role === "ADMIN";
 
@@ -128,14 +130,15 @@ export default function SettingsPage() {
   }
 
   async function handleDeleteAccount() {
-    if (!window.confirm("Permanently deactivate and anonymize your account?")) return;
     setError(null);
+    setDeleting(true);
     try {
       await api.deleteAccount();
       await logout();
       router.push("/");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to delete account");
+      setDeleting(false);
     }
   }
 
@@ -285,13 +288,46 @@ export default function SettingsPage() {
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportData}>
             Export my data (JSON)
           </button>
-          <button type="button" className="btn btn-danger btn-sm" onClick={handleDeleteAccount}>
-            Delete account
-          </button>
+          {!confirmingDelete && (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => setConfirmingDelete(true)}
+            >
+              Delete account
+            </button>
+          )}
           <Link href="/privacy-policy" style={{ fontSize: "0.85rem" }}>
             Read privacy policy
           </Link>
         </div>
+
+        {confirmingDelete && (
+          <div className="confirm-box stack" style={{ gap: "0.6rem" }}>
+            <div style={{ fontSize: "0.9rem" }}>
+              <strong>Confirm account deletion:</strong> This permanently deactivates and
+              anonymizes your profile and signs out all active sessions.
+            </div>
+            <div className="row">
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={deleting}
+                onClick={handleDeleteAccount}
+              >
+                {deleting ? "Deleting..." : "Yes, delete my account"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </main>
   );

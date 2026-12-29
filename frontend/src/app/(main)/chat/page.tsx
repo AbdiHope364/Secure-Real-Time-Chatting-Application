@@ -37,6 +37,11 @@ export default function ChatPage() {
   const [socketConnected, setSocketConnected] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [reportingMsg, setReportingMsg] = useState<Message | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
@@ -148,6 +153,8 @@ export default function ChatPage() {
     let cancelled = false;
     setTypingUsers([]);
     setEditingId(null);
+    setReportingMsg(null);
+    setNotice(null);
     setError(null);
 
     const socket = socketRef.current;
@@ -295,27 +302,50 @@ export default function ChatPage() {
     const otherId = getOtherMemberId(selectedConversation, user.id);
     if (!otherId) return;
     setError(null);
+    setNotice(null);
     try {
       await api.blockUser(otherId);
-      setError("User blocked. Manage blocked users in Settings.");
+      setNotice("User blocked. Manage blocked users in Settings.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to block user");
     }
   }
 
-  async function handleReportMessage(msg: Message) {
-    const reason = window.prompt("Reason for reporting this message (min 3 characters):");
-    if (!reason || reason.trim().length < 3) return;
+  function handleOpenReport(msg: Message) {
     setError(null);
+    setNotice(null);
+    setReportingMsg(msg);
+    setReportReason("");
+    setReportDetails("");
+  }
+
+  async function handleSubmitReport(e: FormEvent) {
+    e.preventDefault();
+    if (!reportingMsg) return;
+    const reason = reportReason.trim();
+    if (reason.length < 3) {
+      setError("Please provide a reason (at least 3 characters).");
+      return;
+    }
+
+    setError(null);
+    setNotice(null);
+    setReportSubmitting(true);
     try {
       await api.createReport({
-        messageId: msg.id,
-        reportedUserId: msg.senderId,
-        reason: reason.trim(),
+        messageId: reportingMsg.id,
+        reportedUserId: reportingMsg.senderId,
+        reason,
+        ...(reportDetails.trim() ? { details: reportDetails.trim() } : {}),
       });
-      setError("Report submitted for moderation review.");
+      setReportingMsg(null);
+      setReportReason("");
+      setReportDetails("");
+      setNotice("Report submitted for moderation review.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to submit report");
+    } finally {
+      setReportSubmitting(false);
     }
   }
 
@@ -448,6 +478,21 @@ export default function ChatPage() {
           </div>
         )}
 
+        {notice && (
+          <div style={{ padding: "0.6rem 1.25rem 0" }}>
+            <div className="success-text row-between">
+              <span>{notice}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setNotice(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="messages-scroll">
           {!selectedConversation ? (
             <p className="muted">Choose a conversation on the left or search for someone new.</p>
@@ -526,7 +571,7 @@ export default function ChatPage() {
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => handleReportMessage(msg)}
+                        onClick={() => handleOpenReport(msg)}
                       >
                         Report
                       </button>
@@ -554,6 +599,95 @@ export default function ChatPage() {
           </button>
         </form>
       </main>
+
+      {reportingMsg && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-modal-title"
+          onClick={() => !reportSubmitting && setReportingMsg(null)}
+        >
+          <div
+            className="card modal-card stack"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h2 id="report-modal-title" style={{ margin: 0, fontSize: "1.15rem" }}>
+                Report Message
+              </h2>
+              <p className="muted" style={{ marginTop: "0.3rem", fontSize: "0.85rem" }}>
+                Moderators will review this message for policy violations.
+              </p>
+            </div>
+
+            <div
+              style={{
+                background: "var(--bg)",
+                border: "1px solid var(--border)",
+                borderRadius: "0.5rem",
+                padding: "0.55rem 0.75rem",
+                fontSize: "0.86rem",
+                maxHeight: "96px",
+                overflowY: "auto",
+              }}
+            >
+              {reportingMsg.content}
+            </div>
+
+            <form onSubmit={handleSubmitReport} className="stack">
+              <div>
+                <label className="field-label" htmlFor="report-reason">
+                  Reason
+                </label>
+                <input
+                  id="report-reason"
+                  className="input"
+                  required
+                  minLength={3}
+                  maxLength={120}
+                  placeholder="e.g., Harassment, spam, phishing"
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="field-label" htmlFor="report-details">
+                  Additional details (optional)
+                </label>
+                <textarea
+                  id="report-details"
+                  className="input"
+                  rows={3}
+                  maxLength={2000}
+                  placeholder="Add helpful context for moderators..."
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                />
+              </div>
+
+              <div className="row" style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={reportSubmitting}
+                  onClick={() => setReportingMsg(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-danger btn-sm"
+                  disabled={reportSubmitting || reportReason.trim().length < 3}
+                >
+                  {reportSubmitting ? "Submitting..." : "Submit report"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
