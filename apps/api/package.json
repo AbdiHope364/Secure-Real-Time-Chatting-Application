@@ -7,7 +7,7 @@
     "finalize-account-deletions": "tsx src/jobs/finalize-account-deletions.ts",
     "test": "vitest run --dir tests",
     "typecheck": "pnpm --filter @securechat/database run typecheck && tsc --noEmit",
-    "start": "node dist/server.js"
+    "start": "node dist/src/server.js"
   },
   "dependencies": {
     "@prisma/client": "7.10.1",
