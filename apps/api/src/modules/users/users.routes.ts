@@ -26,7 +26,7 @@ type UserStore = {
 };
 
 function toPublicProfile(user: UserRecord, viewerId: string) {
-    const audience = user.privacy?.profileVisibility ?? 'CONTACTS';
+    const audience = user.privacy?.profileVisibility ?? 'NOBODY';
     const basic = { id: user.id, username: user.username };
     if (!canView(audience, user.id === viewerId)) return basic;
     return { ...basic, fullName: user.fullName, bio: user.profile?.bio ?? '' };

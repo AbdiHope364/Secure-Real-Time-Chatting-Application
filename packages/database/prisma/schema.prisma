@@ -4,7 +4,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  url = env("DATABASE_URL")
 }
 
 model Profile {
@@ -29,11 +29,11 @@ enum AccountStatus {
 
 model PrivacySetting {
   userId            String   @id
-  profileVisibility Audience @default(CONTACTS)
+  profileVisibility Audience @default(NOBODY)
   readReceipts      Boolean  @default(false)
   onlineVisibility  Audience @default(NOBODY)
   lastSeen          Audience @default(NOBODY)
-  messageRequests   Audience @default(EVERYONE)
+  messageRequests   Audience @default(NOBODY)
   searchableByName  Boolean  @default(false)
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
