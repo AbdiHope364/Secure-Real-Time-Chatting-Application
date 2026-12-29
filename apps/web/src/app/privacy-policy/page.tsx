@@ -1,23 +1,27 @@
 const sections = [
     {
         title: 'What we collect and why',
-        text: 'Your full name, username and email identify your account. Your password is stored only as a hash. A bio and picture are optional. Messages and group membership are used to deliver conversations. Session and security records help protect accounts.',
+        text: 'Your full name, username and email identify your account. Your password is stored only as a hash. A bio and picture are optional. We save your privacy settings. To keep you signed in, we use a session cookie and keep session records, including browser details and when the session was last used.',
     },
     {
         title: 'Who can see your information',
-        text: 'Other users are not shown your email. Your privacy settings control who sees your profile. Anyone who types your exact username can find your account. Authorized moderators review reports.',
+        text: 'Other users are not shown your email. Your privacy settings control who sees your profile. Signed-in users can find your account by typing your exact username, and by your name only if you allow it.',
+    },
+    {
+        title: 'Password reset emails',
+        text: 'When email delivery is enabled, we use Gmail to send password reset links, so Google processes your email address and that message.',
     },
     {
         title: 'Encryption',
-        text: 'SecureChat does not offer end-to-end encryption. HTTPS protects data while it travels, but the service can access stored messages.',
+        text: 'SecureChat does not offer end-to-end encryption.',
     },
     {
         title: 'Keeping and deleting data',
-        text: 'You may request account deletion after confirming your current password. Your account is deactivated immediately and can be cancelled for 14 days by confirming your email and password; cancellation does not restore earlier sessions. After the waiting period, the account-deletion process removes personal account records and avatars, releases your email address, and reserves your username for 90 days. Message anonymization, report retention, and audit-record retention will be described when those features are implemented.',
+        text: 'You may request account deletion after confirming your current password. Your account is deactivated immediately and can be cancelled for 14 days by confirming your email and password; cancellation does not restore earlier sessions. After the waiting period, the account-deletion process removes personal account records and avatars, releases your email address, and reserves your username for 90 days.',
     },
     {
         title: 'Your choices',
-        text: 'You can edit your profile, remove your picture, change your privacy settings, block users and request account deletion.',
+        text: 'You can edit your profile, remove your picture, change your privacy settings and request account deletion.',
     },
     {
         title: 'Contact us',

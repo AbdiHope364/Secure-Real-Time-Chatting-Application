@@ -31,17 +31,16 @@ find that account, unless one of them has blocked the other.
 
 ### Keeping and deleting data
 
-Users can edit their name, bio and settings. When they replace or remove a
-picture, the old file is deleted.
-
-We haven't yet built the removal of profiles, settings and pictures when an
-account is deleted. We also still need to decide how long data is kept.
+Users can edit their name, bio and settings. Replacing or removing a picture
+deletes the old file. When someone requests account deletion, the account is
+deactivated and can be restored for 14 days. After that, a cleanup job removes
+the account, profile, settings, sessions, reset tokens and picture. The
+username stays reserved for a while so nobody else can take it right away.
 
 ### Still to do
 
-- Agree on what "contacts" means. For now, contacts-only details are visible
-  only to their owner.
-- Connect these features to login, the database and blocking.
-- Make the chat features follow the online status, last seen, read receipt and
-  message request settings.
-- Decide whether uploaded pictures need virus scanning.
+- Confirm the cleanup job is scheduled to run; otherwise accounts are not removed.
+- Agree on what "contacts" means.
+- Add messaging, groups, blocking and reports to this document and the policy
+  when they are built.
+- Add the team contact and effective date.
