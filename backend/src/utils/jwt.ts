@@ -12,6 +12,7 @@ export interface AccessTokenPayload {
   username: string;
   role: UserRole;
   type: "access";
+  exp?: number;
 }
 
 export interface RefreshTokenPayload {
@@ -55,6 +56,7 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
     username: decoded.username,
     role: decoded.role,
     type: "access",
+    ...(typeof decoded.exp === "number" ? { exp: decoded.exp } : {}),
   };
 }
 

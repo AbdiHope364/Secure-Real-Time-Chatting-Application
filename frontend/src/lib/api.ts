@@ -1,4 +1,4 @@
-import { clearStoredTokens, getStoredTokens, setStoredTokens } from "./auth-storage";
+import { clearAccessToken, getAccessToken, setAccessToken } from "./auth-storage";
 import type {
   AuditLogEntry,
   AuthResponse,
@@ -24,27 +24,25 @@ export class ApiError extends Error {
   }
 }
 
-let refreshPromise: Promise<AuthTokens | null> | null = null;
+let refreshPromise: Promise<string | null> | null = null;
 
-async function refreshSession(): Promise<AuthTokens | null> {
-  const tokens = getStoredTokens();
-  if (!tokens) return null;
-
+export async function refreshAccessToken(): Promise<string | null> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
         const res = await fetch(`${API_URL}/api/auth/refresh`, {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken: tokens.refreshToken }),
+          body: JSON.stringify({}),
         });
         if (!res.ok) {
-          clearStoredTokens();
+          clearAccessToken();
           return null;
         }
         const nextTokens = (await res.json()) as AuthTokens;
-        setStoredTokens(nextTokens);
-        return nextTokens;
+        setAccessToken(nextTokens.accessToken);
+        return nextTokens.accessToken;
       } catch {
         return null;
       } finally {
@@ -70,19 +68,20 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (auth) {
-    const tokens = getStoredTokens();
-    if (tokens?.accessToken) {
-      finalHeaders.set("Authorization", `Bearer ${tokens.accessToken}`);
+    const token = getAccessToken();
+    if (token) {
+      finalHeaders.set("Authorization", `Bearer ${token}`);
     }
   }
 
   const res = await fetch(`${API_URL}${path}`, {
     ...rest,
+    credentials: "include",
     headers: finalHeaders,
   });
 
   if (res.status === 401 && auth && retry) {
-    const refreshed = await refreshSession();
+    const refreshed = await refreshAccessToken();
     if (refreshed) {
       return apiRequest<T>(path, { ...options, retry: false });
     }
@@ -123,11 +122,11 @@ export const api = {
       auth: false,
       body: JSON.stringify(payload),
     }),
-  logout: (refreshToken: string) =>
+  logout: () =>
     apiRequest<void>("/api/auth/logout", {
       method: "POST",
       auth: false,
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({}),
     }),
   me: () => apiRequest<{ user: AuthUser }>("/api/auth/me"),
   changePassword: (currentPassword: string, newPassword: string) =>

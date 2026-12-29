@@ -2,8 +2,9 @@ import type { Server as HttpServer } from "node:http";
 import { Server, type Socket } from "socket.io";
 import { z } from "zod";
 import { prisma } from "../config/db.js";
-import { env } from "../config/env.js";
+import { env, parseCorsOrigins } from "../config/env.js";
 import { extractBearerToken } from "../middleware/auth.js";
+import { SlidingWindowLimiter } from "../middleware/rateLimit.js";
 import { isBlockedBetween } from "../modules/blocks/blocks.routes.js";
 import { verifyAccessToken, type AccessTokenPayload } from "../utils/jwt.js";
 
@@ -22,9 +23,15 @@ export interface SocketData {
 
 export interface SocketOptions {
   corsOrigin?: string;
+  maxMessagesPerWindow?: number;
+  messageWindowMs?: number;
 }
 
 type AckFn = (response: Record<string, unknown>) => void;
+
+function isTokenExpired(user: AccessTokenPayload): boolean {
+  return typeof user.exp === "number" && Date.now() >= user.exp * 1000;
+}
 
 function readHandshakeToken(socket: Socket): string | null {
   const authToken = socket.handshake.auth?.token;
@@ -35,9 +42,19 @@ function readHandshakeToken(socket: Socket): string | null {
 }
 
 export function createSocketServer(httpServer: HttpServer, options: SocketOptions = {}) {
+  const allowedOrigins = options.corsOrigin ? parseCorsOrigins(options.corsOrigin) : env.corsOrigins;
+  const maxMessages = options.maxMessagesPerWindow ?? 20;
+  const messageWindowMs = options.messageWindowMs ?? 10_000;
+
   const io = new Server(httpServer, {
     cors: {
-      origin: options.corsOrigin ?? env.corsOrigin,
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     },
   });
@@ -66,6 +83,8 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
 
   io.on("connection", (socket) => {
     const { user } = socket.data as SocketData;
+    const messageLimiter = new SlidingWindowLimiter(maxMessages, messageWindowMs);
+    const typingLimiter = new SlidingWindowLimiter(10, 5_000);
     void socket.join(`user:${user.sub}`);
 
     const userSockets = onlineSockets.get(user.sub) ?? new Set<string>();
@@ -91,6 +110,12 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
     });
 
     socket.on("conversation:join", async (payload: unknown, ack?: AckFn) => {
+      if (isTokenExpired(user)) {
+        ack?.({ ok: false, error: "Unauthorized: token expired" });
+        socket.disconnect(true);
+        return;
+      }
+
       const parsed = conversationIdSchema.safeParse(payload);
       if (!parsed.success) {
         ack?.({ ok: false, error: "Invalid conversationId" });
@@ -132,6 +157,17 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
     });
 
     socket.on("message:send", async (payload: unknown, ack?: AckFn) => {
+      if (isTokenExpired(user)) {
+        ack?.({ ok: false, error: "Unauthorized: token expired" });
+        socket.disconnect(true);
+        return;
+      }
+
+      if (!messageLimiter.allow()) {
+        ack?.({ ok: false, error: "Too many messages sent. Please slow down." });
+        return;
+      }
+
       const parsed = sendMessageSchema.safeParse(payload);
       if (!parsed.success) {
         ack?.({ ok: false, error: "Invalid message payload" });
@@ -192,6 +228,7 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
     });
 
     socket.on("typing:start", (payload: unknown) => {
+      if (!typingLimiter.allow()) return;
       const parsed = conversationIdSchema.safeParse(payload);
       if (!parsed.success) return;
       socket.to(`conversation:${parsed.data.conversationId}`).emit("typing:start", {
@@ -201,6 +238,7 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
     });
 
     socket.on("typing:stop", (payload: unknown) => {
+      if (!typingLimiter.allow()) return;
       const parsed = conversationIdSchema.safeParse(payload);
       if (!parsed.success) return;
       socket.to(`conversation:${parsed.data.conversationId}`).emit("typing:stop", {

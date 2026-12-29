@@ -9,8 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api } from "../lib/api";
-import { clearStoredTokens, getStoredTokens, setStoredTokens } from "../lib/auth-storage";
+import { api, refreshAccessToken } from "../lib/api";
+import { clearAccessToken, getAccessToken, setAccessToken } from "../lib/auth-storage";
 import type { AuthUser } from "../lib/types";
 
 interface AuthContextValue {
@@ -33,25 +33,25 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [accessToken, setAccessTokenState] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
-    const tokens = getStoredTokens();
-    if (!tokens) {
-      setUser(null);
-      setAccessToken(null);
-      return;
-    }
-
     try {
+      const token = getAccessToken() ?? (await refreshAccessToken());
+      if (!token) {
+        setUser(null);
+        setAccessTokenState(null);
+        return;
+      }
+
       const data = await api.me();
       setUser(data.user);
-      setAccessToken(getStoredTokens()?.accessToken ?? null);
+      setAccessTokenState(getAccessToken());
     } catch {
-      clearStoredTokens();
+      clearAccessToken();
       setUser(null);
-      setAccessToken(null);
+      setAccessTokenState(null);
     }
   }, []);
 
@@ -64,33 +64,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const data = await api.login({ email, password });
-    setStoredTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken });
     setAccessToken(data.accessToken);
+    setAccessTokenState(data.accessToken);
     setUser(data.user);
   }, []);
 
   const register = useCallback(
     async (payload: { email: string; username: string; displayName: string; password: string }) => {
       const data = await api.register(payload);
-      setStoredTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken });
       setAccessToken(data.accessToken);
+      setAccessTokenState(data.accessToken);
       setUser(data.user);
     },
     [],
   );
 
   const logout = useCallback(async () => {
-    const tokens = getStoredTokens();
-    if (tokens?.refreshToken) {
-      try {
-        await api.logout(tokens.refreshToken);
-      } catch {
-        // Clear local session even if API is unreachable.
-      }
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session even if API is unreachable.
     }
-    clearStoredTokens();
+    clearAccessToken();
     setUser(null);
-    setAccessToken(null);
+    setAccessTokenState(null);
   }, []);
 
   const value = useMemo(

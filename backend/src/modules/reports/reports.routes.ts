@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../config/db.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
+import { reportLimiter } from "../../middleware/rateLimit.js";
 import { recordAuditLog } from "../audit/audit.service.js";
 
 const createReportSchema = z
@@ -46,7 +47,7 @@ const reportInclude = {
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth);
 
-reportsRouter.post("/", async (req: Request, res: Response) => {
+reportsRouter.post("/", reportLimiter, async (req: Request, res: Response) => {
   const parsed = createReportSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid report payload", details: parsed.error.flatten() });
