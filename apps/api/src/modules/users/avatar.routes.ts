@@ -1,8 +1,10 @@
-import { unlink } from 'node:fs/promises';
-import path from 'node:path';
 import { Router, type Request, type RequestHandler } from 'express';
-import { rateLimit } from 'express-rate-limit'; import { canView, type Audience } from '../privacy/privacy.service';
-import { AVATAR_DIR, saveAvatar, upload } from './avatar.service';
+import { rateLimit } from 'express-rate-limit';
+import { authenticate } from '../../middleware/authenticate';
+import { requireSameOrigin } from '../../middleware/csrf';
+import type { AuthService } from '../auth/auth.service';
+import { canView, type Audience } from '../privacy/privacy.service';
+import { AVATAR_DIR, deleteAvatarFile, saveAvatar, upload } from './avatar.service';
 
 type AuthRequest = Request & { userId?: string };
 
