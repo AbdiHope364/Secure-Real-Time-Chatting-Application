@@ -109,8 +109,7 @@ Verify the API health endpoint at `http://localhost:4000/health` (`{"status":"ok
 ### Frontend (`frontend/`)
 - `npm run dev` — Start Next.js dev server
 - `npm run build` — Build production bundle
-- `npm run typecheck` — Type-check without emitting files
-- `npm run lint` — Run ESLint checks
+- `npm run typecheck` — Type-check without emitting files (`strict: true`)
 
 ## Implemented Features
 
