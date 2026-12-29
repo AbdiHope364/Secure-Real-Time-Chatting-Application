@@ -6,7 +6,8 @@
     "build": "pnpm --filter @securechat/database run build && tsc",
     "finalize-account-deletions": "tsx src/jobs/finalize-account-deletions.ts",
     "test": "vitest run --dir tests",
-    "typecheck": "pnpm --filter @securechat/database run typecheck && tsc --noEmit"
+    "typecheck": "pnpm --filter @securechat/database run typecheck && tsc --noEmit",
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "@prisma/client": "7.10.1",
