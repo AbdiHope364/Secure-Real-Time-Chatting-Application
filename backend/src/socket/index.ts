@@ -42,6 +42,12 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
     },
   });
 
+  const onlineSockets = new Map<string, Set<string>>();
+
+  function getOnlineUserIds(): string[] {
+    return Array.from(onlineSockets.keys());
+  }
+
   io.use((socket, next) => {
     const token = readHandshakeToken(socket);
     if (!token) {
@@ -61,6 +67,28 @@ export function createSocketServer(httpServer: HttpServer, options: SocketOption
   io.on("connection", (socket) => {
     const { user } = socket.data as SocketData;
     void socket.join(`user:${user.sub}`);
+
+    const userSockets = onlineSockets.get(user.sub) ?? new Set<string>();
+    const wasOffline = userSockets.size === 0;
+    userSockets.add(socket.id);
+    onlineSockets.set(user.sub, userSockets);
+    if (wasOffline) {
+      io.emit("presence:update", { userId: user.sub, online: true });
+    }
+
+    socket.on("presence:list", (ack?: AckFn) => {
+      ack?.({ ok: true, userIds: getOnlineUserIds() });
+    });
+
+    socket.on("disconnect", () => {
+      const current = onlineSockets.get(user.sub);
+      if (!current) return;
+      current.delete(socket.id);
+      if (current.size === 0) {
+        onlineSockets.delete(user.sub);
+        io.emit("presence:update", { userId: user.sub, online: false });
+      }
+    });
 
     socket.on("conversation:join", async (payload: unknown, ack?: AckFn) => {
       const parsed = conversationIdSchema.safeParse(payload);

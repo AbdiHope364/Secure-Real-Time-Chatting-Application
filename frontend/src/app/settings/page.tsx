@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "../../components/AuthProvider";
 import { api, ApiError } from "../../lib/api";
-import type { BlockEntry, PrivacyConsent, SessionEntry } from "../../lib/types";
+import type { BlockEntry, PrivacyConsent, ReportEntry, SessionEntry } from "../../lib/types";
 
 const CURRENT_POLICY_VERSION = "1.0";
 
@@ -13,12 +13,16 @@ export default function SettingsPage() {
   const { user, loading, setUser, logout } = useAuth();
   const router = useRouter();
   const [displayName, setDisplayName] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [blocks, setBlocks] = useState<BlockEntry[]>([]);
   const [sessions, setSessions] = useState<SessionEntry[]>([]);
   const [consents, setConsents] = useState<PrivacyConsent[]>([]);
+  const [myReports, setMyReports] = useState<ReportEntry[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -35,14 +39,16 @@ export default function SettingsPage() {
     setDisplayName(user.displayName);
     void (async () => {
       try {
-        const [blocksData, sessionsData, consentsData] = await Promise.all([
+        const [blocksData, sessionsData, consentsData, reportsData] = await Promise.all([
           api.listBlocks(),
           api.listSessions(),
           api.listConsents(),
+          api.listMyReports(),
         ]);
         setBlocks(blocksData.blocks);
         setSessions(sessionsData.sessions);
         setConsents(consentsData.consents);
+        setMyReports(reportsData.reports);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "Failed to load settings");
       }
@@ -62,6 +68,24 @@ export default function SettingsPage() {
       setError(err instanceof ApiError ? err.message : "Failed to update profile");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    setError(null);
+    setChangingPassword(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      await logout();
+      router.push("/login");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to change password");
+    } finally {
+      setChangingPassword(false);
     }
   }
 
@@ -109,6 +133,23 @@ export default function SettingsPage() {
       setMessage(`Privacy policy v${CURRENT_POLICY_VERSION} accepted.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to record consent");
+    }
+  }
+
+  async function handleRevokeConsent() {
+    setError(null);
+    setMessage(null);
+    try {
+      await api.revokeConsent(CURRENT_POLICY_VERSION);
+      const revokedAt = new Date().toISOString();
+      setConsents((prev) =>
+        prev.map((c) =>
+          c.policyVersion === CURRENT_POLICY_VERSION ? { ...c, revokedAt } : c,
+        ),
+      );
+      setMessage(`Privacy policy v${CURRENT_POLICY_VERSION} consent revoked.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to revoke consent");
     }
   }
 
@@ -201,6 +242,50 @@ export default function SettingsPage() {
       </section>
 
       <section className="card stack">
+        <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Change Password</h2>
+        <p className="muted" style={{ margin: 0, fontSize: "0.85rem" }}>
+          Changing your password revokes all active sessions and requires signing back in.
+        </p>
+        <form onSubmit={handleChangePassword} className="stack">
+          <div>
+            <label className="field-label" htmlFor="currentPassword">
+              Current password
+            </label>
+            <input
+              id="currentPassword"
+              className="input"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="newPassword">
+              New password (min 8 characters)
+            </label>
+            <input
+              id="newPassword"
+              className="input"
+              type="password"
+              required
+              minLength={8}
+              maxLength={128}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </div>
+          <div>
+            <button type="submit" className="btn" disabled={changingPassword}>
+              {changingPassword ? "Updating..." : "Change password"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="card stack">
         <div className="row-between">
           <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Active Sessions</h2>
           {sessions.length > 0 && (
@@ -271,6 +356,41 @@ export default function SettingsPage() {
       </section>
 
       <section className="card stack">
+        <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Reports I Filed</h2>
+        {myReports.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>
+            You haven&apos;t submitted any reports.
+          </p>
+        ) : (
+          <div className="stack" style={{ gap: "0.5rem" }}>
+            {myReports.map((r) => (
+              <div
+                key={r.id}
+                style={{
+                  border: "1px solid var(--border)",
+                  borderRadius: "0.55rem",
+                  padding: "0.65rem 0.8rem",
+                  fontSize: "0.86rem",
+                }}
+              >
+                <div className="row-between">
+                  <strong>{r.reason}</strong>
+                  <span className="muted" style={{ fontSize: "0.78rem" }}>
+                    {r.status} · {new Date(r.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
+                {r.reportedUser && (
+                  <div className="muted" style={{ fontSize: "0.8rem", marginTop: "0.15rem" }}>
+                    Against @{r.reportedUser.username}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="card stack">
         <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Privacy & Data</h2>
         <div className="row-between" style={{ flexWrap: "wrap" }}>
           <span className="muted" style={{ fontSize: "0.88rem" }}>
@@ -278,7 +398,15 @@ export default function SettingsPage() {
               ? `Privacy policy v${CURRENT_POLICY_VERSION} accepted.`
               : `Privacy policy v${CURRENT_POLICY_VERSION} not yet accepted.`}
           </span>
-          {!hasCurrentConsent && (
+          {hasCurrentConsent ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleRevokeConsent}
+            >
+              Revoke consent
+            </button>
+          ) : (
             <button type="button" className="btn btn-sm" onClick={handleAcceptConsent}>
               Accept v{CURRENT_POLICY_VERSION}
             </button>

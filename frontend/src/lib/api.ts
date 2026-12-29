@@ -130,6 +130,11 @@ export const api = {
       body: JSON.stringify({ refreshToken }),
     }),
   me: () => apiRequest<{ user: AuthUser }>("/api/auth/me"),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiRequest<{ ok: boolean }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
   updateMe: (displayName: string) =>
     apiRequest<{ user: AuthUser }>("/api/users/me", {
       method: "PATCH",
@@ -191,6 +196,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ policyVersion }),
     }),
+  revokeConsent: (policyVersion: string) =>
+    apiRequest<void>(`/api/privacy/consents/${encodeURIComponent(policyVersion)}`, {
+      method: "DELETE",
+    }),
   exportMyData: () => apiRequest<Record<string, unknown>>("/api/privacy/export"),
   deleteAccount: () => apiRequest<void>("/api/privacy/account", { method: "DELETE" }),
   createReport: (payload: {
@@ -203,6 +212,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  listMyReports: () => apiRequest<{ reports: ReportEntry[] }>("/api/reports/mine"),
   listReports: (status?: ReportStatus) => {
     const query = status ? `?status=${encodeURIComponent(status)}` : "";
     return apiRequest<{ reports: ReportEntry[] }>(`/api/reports${query}`);

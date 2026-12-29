@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../../config/db.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { recordAuditLog } from "../audit/audit.service.js";
 import {
   hashPassword,
   hashToken,
@@ -10,7 +11,13 @@ import {
   verifyPassword,
   verifyRefreshToken,
 } from "../../utils/jwt.js";
-import { loginSchema, logoutSchema, refreshSchema, registerSchema } from "./auth.schemas.js";
+import {
+  changePasswordSchema,
+  loginSchema,
+  logoutSchema,
+  refreshSchema,
+  registerSchema,
+} from "./auth.schemas.js";
 
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -218,4 +225,50 @@ authRouter.get("/me", requireAuth, async (req: Request, res: Response) => {
       createdAt: user.createdAt,
     },
   });
+});
+
+authRouter.post("/change-password", requireAuth, async (req: Request, res: Response) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
+    return;
+  }
+
+  const callerId = req.user!.sub;
+  const user = await prisma.user.findUnique({
+    where: { id: callerId },
+    select: { id: true, passwordHash: true, isActive: true, deletedAt: true },
+  });
+
+  if (!user || !user.isActive || user.deletedAt) {
+    res.status(404).json({ error: "User not found" });
+    return;
+  }
+
+  const valid = await verifyPassword(parsed.data.currentPassword, user.passwordHash);
+  if (!valid) {
+    res.status(401).json({ error: "Current password is incorrect" });
+    return;
+  }
+
+  const newHash = await hashPassword(parsed.data.newPassword);
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: callerId },
+      data: { passwordHash: newHash },
+    }),
+    prisma.session.updateMany({
+      where: { userId: callerId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    }),
+  ]);
+
+  await recordAuditLog({
+    actorId: callerId,
+    action: "auth.password_changed",
+    targetType: "User",
+    targetId: callerId,
+  });
+
+  res.status(200).json({ ok: true });
 });

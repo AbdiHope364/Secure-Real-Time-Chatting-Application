@@ -30,10 +30,13 @@ export default function ChatPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<PublicUser[]>([]);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [socketConnected, setSocketConnected] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
@@ -41,17 +44,29 @@ export default function ChatPage() {
   const [reportReason, setReportReason] = useState("");
   const [reportDetails, setReportDetails] = useState("");
   const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
+  const [groupCandidates, setGroupCandidates] = useState<PublicUser[]>([]);
+  const [groupMembers, setGroupMembers] = useState<PublicUser[]>([]);
+  const [groupSubmitting, setGroupSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  const currentUserIdRef = useRef<string | null>(null);
+  const skipAutoScrollRef = useRef(false);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  useEffect(() => {
+    currentUserIdRef.current = user?.id ?? null;
+  }, [user]);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -83,6 +98,11 @@ export default function ChatPage() {
 
     socket.on("connect", () => {
       setSocketConnected(true);
+      socket.emit("presence:list", (ack: { ok: boolean; userIds?: string[] }) => {
+        if (ack?.ok && ack.userIds) {
+          setOnlineUserIds(ack.userIds);
+        }
+      });
       if (selectedIdRef.current) {
         socket.emit("conversation:join", { conversationId: selectedIdRef.current });
       }
@@ -92,21 +112,42 @@ export default function ChatPage() {
       setSocketConnected(false);
     });
 
+    socket.on("presence:update", (payload: { userId: string; online: boolean }) => {
+      setOnlineUserIds((prev) => {
+        if (payload.online) {
+          return prev.includes(payload.userId) ? prev : [...prev, payload.userId];
+        }
+        return prev.filter((id) => id !== payload.userId);
+      });
+    });
+
     socket.on("message:new", (incoming: Message) => {
+      const isSelected = incoming.conversationId === selectedIdRef.current;
+      const isFromOther = incoming.senderId !== currentUserIdRef.current;
+
       setMessages((prev) => {
-        if (incoming.conversationId !== selectedIdRef.current) return prev;
+        if (!isSelected) return prev;
         if (prev.some((m) => m.id === incoming.id)) return prev;
         return [...prev, incoming];
       });
       setConversations((prev) =>
         prev
-          .map((c) =>
-            c.id === incoming.conversationId
-              ? { ...c, updatedAt: incoming.createdAt, messages: [incoming] }
-              : c,
-          )
+          .map((c) => {
+            if (c.id !== incoming.conversationId) return c;
+            return {
+              ...c,
+              updatedAt: incoming.createdAt,
+              messages: [incoming],
+              unreadCount: isSelected
+                ? 0
+                : (c.unreadCount ?? 0) + (isFromOther ? 1 : 0),
+            };
+          })
           .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
       );
+      if (isSelected && isFromOther) {
+        void api.markConversationRead(incoming.conversationId).catch(() => {});
+      }
     });
 
     socket.on("message:updated", (updated: Message) => {
@@ -147,6 +188,7 @@ export default function ChatPage() {
   useEffect(() => {
     if (!user || !selectedId) {
       setMessages([]);
+      setNextCursor(null);
       return;
     }
 
@@ -156,6 +198,10 @@ export default function ChatPage() {
     setReportingMsg(null);
     setNotice(null);
     setError(null);
+    setNextCursor(null);
+    setConversations((prev) =>
+      prev.map((c) => (c.id === selectedId ? { ...c, unreadCount: 0 } : c)),
+    );
 
     const socket = socketRef.current;
     socket?.emit("conversation:join", { conversationId: selectedId });
@@ -165,6 +211,7 @@ export default function ChatPage() {
         const data = await api.listMessages(selectedId);
         if (!cancelled) {
           setMessages(data.messages);
+          setNextCursor(data.nextCursor);
           void api.markConversationRead(selectedId).catch(() => {});
         }
       } catch (err) {
@@ -181,6 +228,10 @@ export default function ChatPage() {
   }, [user, selectedId]);
 
   useEffect(() => {
+    if (skipAutoScrollRef.current) {
+      skipAutoScrollRef.current = false;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
@@ -188,6 +239,30 @@ export default function ChatPage() {
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId],
   );
+
+  const selectedOtherId =
+    user && selectedConversation ? getOtherMemberId(selectedConversation, user.id) : null;
+  const selectedOtherOnline = Boolean(selectedOtherId && onlineUserIds.includes(selectedOtherId));
+
+  async function handleLoadOlder() {
+    if (!selectedId || !nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setError(null);
+    try {
+      const data = await api.listMessages(selectedId, nextCursor);
+      skipAutoScrollRef.current = true;
+      setMessages((prev) => {
+        const existingIds = new Set(prev.map((m) => m.id));
+        const older = data.messages.filter((m) => !existingIds.has(m.id));
+        return [...older, ...prev];
+      });
+      setNextCursor(data.nextCursor);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load older messages");
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
 
   async function handleSearch(e: FormEvent) {
     e.preventDefault();
@@ -213,6 +288,57 @@ export default function ChatPage() {
       setSearchQuery("");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not start conversation");
+    }
+  }
+
+  async function handleSearchGroupUsers(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      const data = await api.searchUsers(groupSearch.trim());
+      setGroupCandidates(data.users);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "User search failed");
+    }
+  }
+
+  function handleToggleGroupMember(candidate: PublicUser) {
+    setGroupMembers((prev) =>
+      prev.some((m) => m.id === candidate.id)
+        ? prev.filter((m) => m.id !== candidate.id)
+        : [...prev, candidate],
+    );
+  }
+
+  async function handleCreateGroup(e: FormEvent) {
+    e.preventDefault();
+    const title = groupTitle.trim();
+    if (!title || groupMembers.length === 0) {
+      setError("Enter a group title and select at least one member.");
+      return;
+    }
+
+    setError(null);
+    setNotice(null);
+    setGroupSubmitting(true);
+    try {
+      const data = await api.createConversation({
+        isGroup: true,
+        title,
+        memberIds: groupMembers.map((m) => m.id),
+      });
+      setConversations((prev) => [data.conversation, ...prev]);
+      setSelectedId(data.conversation.id);
+      setShowGroupModal(false);
+      setGroupTitle("");
+      setGroupSearch("");
+      setGroupCandidates([]);
+      setGroupMembers([]);
+      setNotice(`Group "${title}" created.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to create group");
+    } finally {
+      setGroupSubmitting(false);
     }
   }
 
@@ -399,6 +525,18 @@ export default function ChatPage() {
             </button>
           </form>
 
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setShowGroupModal(true);
+              setGroupCandidates([]);
+              setError(null);
+            }}
+          >
+            + New group
+          </button>
+
           {searchResults.length > 0 && (
             <div className="stack" style={{ gap: "0.3rem" }}>
               {searchResults.map((u) => (
@@ -408,7 +546,10 @@ export default function ChatPage() {
                   className="conversation-item row-between"
                   onClick={() => handleStartChat(u.id)}
                 >
-                  <span>
+                  <span className="row" style={{ gap: "0.4rem" }}>
+                    <span
+                      className={`status-dot ${onlineUserIds.includes(u.id) ? "online" : ""}`}
+                    />
                     {u.displayName}{" "}
                     <span className="muted" style={{ fontSize: "0.78rem" }}>
                       @{u.username}
@@ -424,7 +565,7 @@ export default function ChatPage() {
         <div className="conversation-list">
           {conversations.length === 0 ? (
             <p className="muted" style={{ padding: "0.75rem", fontSize: "0.85rem" }}>
-              No conversations yet. Search for a user to start chatting.
+              No conversations yet. Search for a user or create a group.
             </p>
           ) : (
             conversations.map((conv) => {
@@ -434,6 +575,10 @@ export default function ChatPage() {
                   ? "Message deleted"
                   : last.content
                 : "No messages yet";
+              const otherId = getOtherMemberId(conv, user.id);
+              const isOnline = Boolean(otherId && onlineUserIds.includes(otherId));
+              const unread = conv.id === selectedId ? 0 : conv.unreadCount ?? 0;
+
               return (
                 <button
                   key={conv.id}
@@ -441,7 +586,15 @@ export default function ChatPage() {
                   className={`conversation-item ${conv.id === selectedId ? "active" : ""}`}
                   onClick={() => setSelectedId(conv.id)}
                 >
-                  <div style={{ fontWeight: 500 }}>{getConversationTitle(conv, user.id)}</div>
+                  <div className="row-between">
+                    <span className="row" style={{ gap: "0.4rem", fontWeight: 500 }}>
+                      {!conv.isGroup && (
+                        <span className={`status-dot ${isOnline ? "online" : ""}`} />
+                      )}
+                      {getConversationTitle(conv, user.id)}
+                    </span>
+                    {unread > 0 && <span className="badge">{unread}</span>}
+                  </div>
                   <div className="conversation-preview">{preview}</div>
                 </button>
               );
@@ -453,16 +606,29 @@ export default function ChatPage() {
       <main className="chat-main">
         <header className="chat-header row-between">
           <div>
-            <strong>
-              {selectedConversation
-                ? getConversationTitle(selectedConversation, user.id)
-                : "Select a conversation"}
-            </strong>
-            {typingUsers.length > 0 && (
+            <div className="row" style={{ gap: "0.45rem" }}>
+              {selectedConversation && !selectedConversation.isGroup && (
+                <span className={`status-dot ${selectedOtherOnline ? "online" : ""}`} />
+              )}
+              <strong>
+                {selectedConversation
+                  ? getConversationTitle(selectedConversation, user.id)
+                  : "Select a conversation"}
+              </strong>
+            </div>
+            {typingUsers.length > 0 ? (
               <div className="muted" style={{ fontSize: "0.78rem" }}>
                 Typing...
               </div>
-            )}
+            ) : selectedConversation?.isGroup ? (
+              <div className="muted" style={{ fontSize: "0.78rem" }}>
+                {selectedConversation.members.length} members
+              </div>
+            ) : selectedConversation ? (
+              <div className="muted" style={{ fontSize: "0.78rem" }}>
+                {selectedOtherOnline ? "Online" : "Offline"}
+              </div>
+            ) : null}
           </div>
 
           {selectedConversation && !selectedConversation.isGroup && (
@@ -494,6 +660,19 @@ export default function ChatPage() {
         )}
 
         <div className="messages-scroll">
+          {selectedConversation && nextCursor && (
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loadingOlder}
+                onClick={handleLoadOlder}
+              >
+                {loadingOlder ? "Loading..." : "Load older messages"}
+              </button>
+            </div>
+          )}
+
           {!selectedConversation ? (
             <p className="muted">Choose a conversation on the left or search for someone new.</p>
           ) : messages.length === 0 ? (
@@ -508,7 +687,12 @@ export default function ChatPage() {
                 <div key={msg.id} className={`message-bubble ${isOwn ? "own" : ""}`}>
                   <div className="message-meta">
                     <span>{msg.sender?.displayName ?? (isOwn ? "You" : "Member")}</span>
-                    <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                    <span>
+                      {new Date(msg.createdAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
                     {msg.editedAt && !isDeleted && <span>(edited)</span>}
                   </div>
 
@@ -600,6 +784,110 @@ export default function ChatPage() {
         </form>
       </main>
 
+      {showGroupModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="group-modal-title"
+          onClick={() => !groupSubmitting && setShowGroupModal(false)}
+        >
+          <div className="card modal-card stack" onClick={(e) => e.stopPropagation()}>
+            <h2 id="group-modal-title" style={{ margin: 0, fontSize: "1.15rem" }}>
+              Create Group Chat
+            </h2>
+
+            <form onSubmit={handleSearchGroupUsers} className="row">
+              <input
+                className="input"
+                placeholder="Search users to add..."
+                value={groupSearch}
+                onChange={(e) => setGroupSearch(e.target.value)}
+              />
+              <button type="submit" className="btn btn-secondary btn-sm">
+                Find
+              </button>
+            </form>
+
+            {groupCandidates.length > 0 && (
+              <div className="stack" style={{ gap: "0.25rem", maxHeight: "150px", overflowY: "auto" }}>
+                {groupCandidates.map((u) => {
+                  const selected = groupMembers.some((m) => m.id === u.id);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      className={`conversation-item row-between ${selected ? "active" : ""}`}
+                      onClick={() => handleToggleGroupMember(u)}
+                    >
+                      <span>
+                        {u.displayName}{" "}
+                        <span className="muted" style={{ fontSize: "0.78rem" }}>
+                          @{u.username}
+                        </span>
+                      </span>
+                      <span style={{ fontSize: "0.78rem" }}>{selected ? "Added" : "Add"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {groupMembers.length > 0 && (
+              <div className="row" style={{ flexWrap: "wrap", gap: "0.4rem" }}>
+                {groupMembers.map((m) => (
+                  <span key={m.id} className="chip">
+                    @{m.username}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${m.username}`}
+                      onClick={() => handleToggleGroupMember(m)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateGroup} className="stack">
+              <div>
+                <label className="field-label" htmlFor="group-title">
+                  Group name
+                </label>
+                <input
+                  id="group-title"
+                  className="input"
+                  required
+                  maxLength={100}
+                  placeholder="e.g., Security Study Group"
+                  value={groupTitle}
+                  onChange={(e) => setGroupTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="row" style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={groupSubmitting}
+                  onClick={() => setShowGroupModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm"
+                  disabled={groupSubmitting || !groupTitle.trim() || groupMembers.length === 0}
+                >
+                  {groupSubmitting ? "Creating..." : "Create group"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {reportingMsg && (
         <div
           className="modal-backdrop"
@@ -608,10 +896,7 @@ export default function ChatPage() {
           aria-labelledby="report-modal-title"
           onClick={() => !reportSubmitting && setReportingMsg(null)}
         >
-          <div
-            className="card modal-card stack"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="card modal-card stack" onClick={(e) => e.stopPropagation()}>
             <div>
               <h2 id="report-modal-title" style={{ margin: 0, fontSize: "1.15rem" }}>
                 Report Message

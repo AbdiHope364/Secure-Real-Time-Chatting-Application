@@ -110,9 +110,13 @@ describe("HTTP auth middleware and Socket.IO JWT handshake", () => {
           auth: { token: validAccessToken },
         });
         client.on("connect", () => {
-          client.emit("conversation:leave", { conversationId: "conv_1" }, (ack: { ok: boolean }) => {
-            client.close();
-            resolve(ack.ok);
+          client.emit("presence:list", (presenceAck: { ok: boolean; userIds: string[] }) => {
+            expect(presenceAck.ok).toBe(true);
+            expect(presenceAck.userIds).toContain("user_1");
+            client.emit("conversation:leave", { conversationId: "conv_1" }, (ack: { ok: boolean }) => {
+              client.close();
+              resolve(ack.ok);
+            });
           });
         });
         client.on("connect_error", (err) => {

@@ -65,7 +65,22 @@ conversationsRouter.get("/", async (req: Request, res: Response) => {
     orderBy: { updatedAt: "desc" },
   });
 
-  res.status(200).json({ conversations });
+  const withUnread = await Promise.all(
+    conversations.map(async (conv) => {
+      const membership = conv.members.find((m) => m.userId === callerId);
+      const unreadCount = await prisma.message.count({
+        where: {
+          conversationId: conv.id,
+          senderId: { not: callerId },
+          deletedAt: null,
+          ...(membership?.lastReadAt ? { createdAt: { gt: membership.lastReadAt } } : {}),
+        },
+      });
+      return { ...conv, unreadCount };
+    }),
+  );
+
+  res.status(200).json({ conversations: withUnread });
 });
 
 conversationsRouter.post("/", async (req: Request, res: Response) => {
@@ -121,7 +136,16 @@ conversationsRouter.post("/", async (req: Request, res: Response) => {
     });
 
     if (existing) {
-      res.status(200).json({ conversation: existing });
+      const membership = existing.members.find((m) => m.userId === callerId);
+      const unreadCount = await prisma.message.count({
+        where: {
+          conversationId: existing.id,
+          senderId: { not: callerId },
+          deletedAt: null,
+          ...(membership?.lastReadAt ? { createdAt: { gt: membership.lastReadAt } } : {}),
+        },
+      });
+      res.status(200).json({ conversation: { ...existing, unreadCount } });
       return;
     }
   }
@@ -140,7 +164,7 @@ conversationsRouter.post("/", async (req: Request, res: Response) => {
     include: conversationInclude,
   });
 
-  res.status(201).json({ conversation });
+  res.status(201).json({ conversation: { ...conversation, unreadCount: 0 } });
 });
 
 conversationsRouter.get("/:id", async (req: Request, res: Response) => {

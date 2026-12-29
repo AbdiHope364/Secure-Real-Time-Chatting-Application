@@ -30,6 +30,7 @@ describe("REST routes auth & validation", () => {
 
   it("requires authentication on all users, blocks, conversations, and messages endpoints", async () => {
     const endpoints: Array<[string, string]> = [
+      ["POST", "/api/auth/change-password"],
       ["GET", "/api/users"],
       ["PATCH", "/api/users/me"],
       ["GET", "/api/users/u2"],
@@ -149,5 +150,15 @@ describe("REST routes auth & validation", () => {
       body: JSON.stringify({ reportedUserId: "user_1", reason: "Testing" }),
     });
     expect(selfReport.status).toBe(400);
+
+    const samePassword = await fetch(`${baseUrl}/api/auth/change-password`, {
+      method: "POST",
+      headers: authHeader,
+      body: JSON.stringify({
+        currentPassword: "Password123!",
+        newPassword: "Password123!",
+      }),
+    });
+    expect(samePassword.status).toBe(400);
   });
 });
