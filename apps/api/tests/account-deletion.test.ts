@@ -47,7 +47,10 @@ describe("AccountDeletionFinalizer", () => {
       where: expect.objectContaining({ id: "user-1", accountStatus: "PENDING_DELETION" }),
       data: expect.objectContaining({ accountStatus: "FINALIZING" }),
     }));
-    const reservation = reserveUsername.mock.calls[0][0];
+    const [reservationCall] = reserveUsername.mock.calls;
+    expect(reservationCall).toBeDefined();
+    if (!reservationCall) throw new Error("Expected username reservation to be upserted");
+    const reservation = reservationCall[0];
     expect(reservation.where).toEqual({ usernameNormalized: "alice" });
     expect(reservation.create.usernameNormalized).toBe("alice");
     expect(reservation.create.expiresAt.getTime()).toBeGreaterThanOrEqual(finalizationStartedAt + 90 * 24 * 60 * 60 * 1000);

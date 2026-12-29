@@ -5,7 +5,7 @@
     "dev": "pnpm --filter @securechat/database run build && tsx watch src/server.ts",
     "build": "pnpm --filter @securechat/database run build && tsc",
     "finalize-account-deletions": "tsx src/jobs/finalize-account-deletions.ts",
-    "test": "vitest",
+    "test": "vitest run --dir tests",
     "typecheck": "pnpm --filter @securechat/database run typecheck && tsc --noEmit"
   },
   "dependencies": {
