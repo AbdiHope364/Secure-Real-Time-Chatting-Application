@@ -1,0 +1,36 @@
+name: SBOM
+
+on:
+  push:
+    branches: [main, awola]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate-sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate backend CycloneDX SBOM
+        working-directory: backend
+        run: |
+          npm ci --ignore-scripts
+          npx --yes @cyclonedx/cyclonedx-npm --output-file ../backend.cdx.json
+      - name: Generate frontend CycloneDX SBOM
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npx --yes @cyclonedx/cyclonedx-npm --output-file ../frontend.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyclonedx-sboms
+          path: |
+            backend.cdx.json
+            frontend.cdx.json

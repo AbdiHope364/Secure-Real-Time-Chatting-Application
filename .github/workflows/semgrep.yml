@@ -1,0 +1,21 @@
+name: Semgrep
+
+on:
+  push:
+    branches: [main, awola]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Semgrep SAST
+        run: semgrep scan --config p/typescript --config p/javascript --config p/nodejs --error

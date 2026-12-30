@@ -120,3 +120,33 @@ Verify the API health endpoint at `http://localhost:4000/health` (`{"status":"ok
 - **Conversations & Users:** Public user search, direct chats (with block enforcement), message editing and soft deletion (content cleared on delete), display name updates.
 - **Safety & Moderation:** User blocking/unblocking, message reporting, moderator/admin reports queue (`OPEN`, `REVIEWING`, `RESOLVED`, `DISMISSED`), audit logs.
 - **Privacy by Design:** Policy consent tracking, JSON data export, account soft deletion and PII anonymization.
+
+## Docker Builds
+
+Both services include multi-stage, non-root (`USER node`) production Dockerfiles:
+
+```bash
+docker build -t securechat-api ./backend
+docker build -t securechat-web \
+  --build-arg NEXT_PUBLIC_API_URL=https://api.example.com \
+  --build-arg NEXT_PUBLIC_SOCKET_URL=https://api.example.com \
+  ./frontend
+```
+
+## CI/CD & Security Workflows
+
+- [ci.yml](./.github/workflows/ci.yml) — runs backend (PostgreSQL service, Prisma validate/generate/migrate, typecheck, build, unit & integration tests) and frontend (typecheck, build).
+- [sbom.yml](./.github/workflows/sbom.yml) — generates CycloneDX SBOMs for both apps and uploads them as artifacts.
+- [semgrep.yml](./.github/workflows/semgrep.yml) — runs Semgrep SAST for TypeScript, JavaScript, and Node.js.
+- [zap.yml](./.github/workflows/zap.yml) — manual OWASP ZAP baseline scan against a staging URL.
+
+## Production Deployment Checklist
+
+1. Set `NODE_ENV=production` on both services (enables `Secure` flag on the `HttpOnly` refresh cookie and enforces strong JWT secrets).
+2. Generate unique `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values (at least 32 random bytes, e.g. `openssl rand -hex 32`).
+3. Set `CORS_ORIGIN` to the exact deployed frontend origin(s) (comma-separated if multiple).
+4. Serve both frontend and backend strictly over **HTTPS / WSS**.
+5. Run `npx prisma migrate deploy` against the production PostgreSQL database (never run `prisma:seed` in production).
+6. Schedule periodic cleanup of expired/revoked `Session` rows and define an `AuditLog` retention policy.
+7. Move HTTP and Socket.IO rate-limit counters to Redis before scaling beyond a single backend instance.
+8. Plan and test the `prisma@8` major upgrade to clear the 4 transitive high-severity CLI advisories noted in [docs/security/README.md](./docs/security/README.md).
