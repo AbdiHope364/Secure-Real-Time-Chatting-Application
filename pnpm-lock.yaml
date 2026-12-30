@@ -90,6 +90,12 @@ importers:
       '@tailwindcss/postcss':
         specifier: 4.3.5
         version: 4.3.5
+      '@types/react':
+        specifier: '19'
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: '19'
+        version: 19.3.0(@types/react@19.3.4)
       lucide-react:
         specifier: ^1.96.0
         version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
@@ -102,22 +108,16 @@ importers:
       react-dom:
         specifier: '19'
         version: 19.3.1(react@19.3.1)
+      typescript:
+        specifier: 5.8.2
+        version: 5.8.2
       zod:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@types/react':
-        specifier: '19'
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: '19'
-        version: 19.3.0(@types/react@19.3.4)
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
-      typescript:
-        specifier: '5'
-        version: 5.9.3
 
   packages/database:
     dependencies:
@@ -2135,6 +2135,11 @@ packages:
     resolution: {integrity: sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==}
     engines: {node: '>= 18'}
 
+  typescript@5.8.2:
+    resolution: {integrity: sha512-aJn6wq13/afZp/jT9QZmwEjDqqvSGp1VT5GVg+f/t6/oVyrgXM6BY1h9BRh/O5p3PlUPAe+WuiEZOmb/49RqoQ==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
     engines: {node: '>=14.17'}
@@ -4113,6 +4118,8 @@ snapshots:
       content-type: 2.1.0
       media-typer: 1.1.1
       mime-types: 3.0.2
+
+  typescript@5.8.2: {}
 
   typescript@5.9.3: {}
 
