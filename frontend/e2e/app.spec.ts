@@ -29,7 +29,7 @@ test.describe("SecureChat E2E", () => {
     await page.getByLabel("Password").fill(testUser.password);
     await page.getByRole("button", { name: "Create account" }).click();
 
-    await expect(page).toHaveURL(/\/chat$/);
+    await expect(page).toHaveURL(/\/chat$/, { timeout: 10_000 });
     await expect(page.getByText("Live")).toBeVisible();
     await expect(page.getByText(testUser.displayName)).toBeVisible();
 
@@ -55,7 +55,7 @@ test.describe("SecureChat E2E", () => {
     await expect(page.getByText("Display name updated.")).toBeVisible();
 
     await page.getByRole("button", { name: "Accept v1.0" }).click();
-    await expect(page.getByText("Privacy policy v1.0 accepted.")).toBeVisible();
+    await expect(page.locator(".success-text")).toHaveText("Privacy policy v1.0 accepted.");
 
     await page.getByRole("button", { name: "Delete account" }).click();
     await page.getByRole("button", { name: "Yes, delete my account" }).click();

@@ -29,10 +29,10 @@ export default function SettingsPage() {
   const isModerator = user?.role === "MODERATOR" || user?.role === "ADMIN";
 
   useEffect(() => {
-    if (!loading && !user) {
+    if (!loading && !user && !deleting) {
       router.replace("/login");
     }
-  }, [loading, user, router]);
+  }, [loading, user, deleting, router]);
 
   useEffect(() => {
     if (!user) return;
@@ -175,8 +175,8 @@ export default function SettingsPage() {
     setDeleting(true);
     try {
       await api.deleteAccount();
+      router.replace("/");
       await logout();
-      router.push("/");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to delete account");
       setDeleting(false);

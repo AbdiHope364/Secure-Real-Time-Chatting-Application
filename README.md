@@ -101,7 +101,8 @@ Verify the API health endpoint at `http://localhost:4000/health` (`{"status":"ok
 - `npm run build` — Compile TypeScript to `dist/`
 - `npm run start` — Run compiled production build
 - `npm run typecheck` — Type-check without emitting files
-- `npx vitest run` — Run backend tests
+- `npm test` — Run backend unit, validation, security, and Socket.IO tests
+- `npm run test:integration` — Run DB-backed integration tests against `DATABASE_URL`
 - `npm run prisma:validate` — Validate `prisma/schema.prisma`
 - `npm run prisma:generate` — Generate Prisma Client
 - `npm run prisma:seed` — Seed local development accounts and sample chat
@@ -110,6 +111,7 @@ Verify the API health endpoint at `http://localhost:4000/health` (`{"status":"ok
 - `npm run dev` — Start Next.js dev server
 - `npm run build` — Build production bundle
 - `npm run typecheck` — Type-check without emitting files (`strict: true`)
+- `npm run test:e2e` — Run Playwright E2E tests (requires backend & frontend running)
 
 ## Implemented Features
 
