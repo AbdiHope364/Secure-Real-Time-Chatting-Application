@@ -45,8 +45,13 @@ export function createApp(authService = createAuthService(), dependencies: AppDe
   app.set("trust proxy", env.TRUST_PROXY);
   app.use(express.json({ limit: "100kb" }));
 
-  app.get(["/health", "/api/health"], (_req, res) => {
-    res.status(200).json({ status: "ok" });
+  app.get(["/health", "/api/health"], async (_req, res) => {
+    try {
+      await db.$queryRaw`SELECT 1`;
+      res.status(200).json({ status: "ok", database: "connected" });
+    } catch {
+      res.status(503).json({ status: "error", database: "disconnected" });
+    }
   });
 
   app.use("/api/auth", authRouter(authService));
