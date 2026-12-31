@@ -1,19 +1,20 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, Flag, Search, ShieldCheck, UserRoundSearch, X } from 'lucide-react';
+import { AlertCircle, Search, ShieldCheck, UserRoundSearch } from 'lucide-react';
+import { apiFetch, startConversation } from '../../../lib/api';
 
 type FoundUser = { id: string; username: string; fullName?: string };
 
 export default function SearchPage() {
+  const router = useRouter();
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState<FoundUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState('');
-  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
-  const [reportUser, setReportUser] = useState<FoundUser | null>(null);
-  const [toast, setToast] = useState('');
+  const [startingId, setStartingId] = useState('');
 
   async function search(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -41,11 +42,17 @@ export default function SearchPage() {
     }
   }
 
-  function toggleBlock(username: string) {
-    const alreadyBlocked = blockedUsers.includes(username);
-    setBlockedUsers((current) => alreadyBlocked ? current.filter((name) => name !== username) : [...current, username]);
-    setToast(alreadyBlocked ? `@${username} unblocked in this preview.` : `@${username} blocked in this preview.`);
-    window.setTimeout(() => setToast(''), 2600);
+  async function messageUser(userId: string) {
+    if (startingId) return;
+    setStartingId(userId);
+    try {
+      const conversation = await startConversation(userId);
+      router.push(`/chats/${encodeURIComponent(conversation.id)}`);
+    } catch {
+      setError('Could not start this conversation. Please try again.');
+    } finally {
+      setStartingId('');
+    }
   }
 
   return (
@@ -54,7 +61,6 @@ export default function SearchPage() {
         <header className="page-heading">
           <div>          <h1>Find people</h1><p>Search by name or username. We’ll never reveal someone’s email.</p></div>
         </header>
-        <div className="inline-alert preview-alert"><ShieldCheck aria-hidden="true" /><span>Messaging, blocking and reporting actions are design previews and are not connected to server endpoints yet.</span></div>
         <form className="search-form" onSubmit={search}>
           <label className="conversation-search">
             <Search aria-hidden="true" />
@@ -82,15 +88,12 @@ export default function SearchPage() {
           {!loading && !error && users.length > 0 && (
             <ul className="user-result-list">
               {users.map((user, index) => {
-                const isBlocked = blockedUsers.includes(user.username);
                 return (
                   <li className="user-result" key={user.id}>
-                    <span className={`avatar ${index % 2 ? 'avatar-lilac' : ''}`} aria-hidden="true">{(user.fullName || user.username).slice(0, 1).toUpperCase()}</span>
+                    <span className={`avatar ${index % 2 ? 'avatar-lilac' : ''}`} aria-hidden="true"><img src={`/api/users/${encodeURIComponent(user.id)}/avatar`} alt="" onError={(event) => { event.currentTarget.remove(); }} />{(user.fullName || user.username).slice(0, 1).toUpperCase()}</span>
                     <div className="user-result-main"><strong>{user.fullName || user.username}</strong><span>@{user.username}</span></div>
                     <div className="user-result-actions">
-                      <button className="button-secondary" type="button" onClick={() => setToast('Starting a new conversation is not connected in this preview.')}>Message</button>
-                      <button className="button-secondary" type="button" onClick={() => toggleBlock(user.username)}>{isBlocked ? 'Unblock' : 'Block'}</button>
-                      <button className="button-secondary" type="button" aria-label={`Report @${user.username}`} onClick={() => setReportUser(user)}><Flag aria-hidden="true" /><span className="sr-only">Report</span></button>
+                      <button className="button-primary" type="button" disabled={!!startingId} onClick={() => void messageUser(user.id)}>{startingId === user.id ? 'Opening…' : 'Message'}</button>
                     </div>
                   </li>
                 );
@@ -100,18 +103,6 @@ export default function SearchPage() {
         </section>
         <div className="privacy-note"><strong><ShieldCheck aria-hidden="true" /> Search with care</strong><p>Only public profile names and usernames appear here. Your email stays private.</p></div>
       </main>
-      {reportUser && (
-        <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setReportUser(null); }}>
-          <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="report-user-title">
-            <div className="dialog-header"><div><h2 id="report-user-title">Report @{reportUser.username}</h2><p>Our moderation team reviews every report.</p></div><button className="icon-button" aria-label="Close dialog" onClick={() => setReportUser(null)}><X aria-hidden="true" /></button></div>
-            <label className="field">Reason<select className="form-select"><option>Harassment or bullying</option><option>Spam</option><option>Inappropriate profile</option><option>Something else</option></select></label>
-            <label className="field">Additional details (optional)<textarea maxLength={500} placeholder="Tell us a little more." /></label>
-            <p className="preview-disclaimer">Reporting is not connected to the moderation service yet.</p>
-            <div className="dialog-actions"><button className="button-secondary" onClick={() => setReportUser(null)}>Cancel</button><button className="button-primary" onClick={() => { setReportUser(null); setToast('Report preview submitted. No live report was sent.'); window.setTimeout(() => setToast(''), 2600); }}>Submit report</button></div>
-          </section>
-        </div>
-      )}
-      {toast && <div className="toast" role="status"><ShieldCheck aria-hidden="true" />{toast}</div>}
     </>
   );
 }

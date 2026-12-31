@@ -20,7 +20,7 @@ const sections = [
   },
   {
     title: 'Your choices',
-    text: 'You can edit your profile, remove your picture, change privacy settings, manage active sessions and request account deletion. Blocking, new-group creation and message reporting are design previews and are not yet connected to server-side features.',
+    text: 'You can edit your profile, remove your picture, change privacy settings, manage active sessions and request account deletion. Direct conversations and messages are stored by the service. Group conversations, blocking and message reporting are not currently available.',
   },
   {
     title: 'Contact and updates',

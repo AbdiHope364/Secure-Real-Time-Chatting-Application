@@ -5,7 +5,6 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
-
 model Profile {
   userId     String  @id
   bio        String? @db.VarChar(160)
@@ -58,6 +57,8 @@ model User {
   privacy             PrivacySetting?
   sessions            Session[]
   passwordResetTokens PasswordResetToken[]
+  conversationParticipants ConversationParticipant[]
+  sentMessages Message[]
 
   @@index([accountStatus, deletionDueAt])
 }
@@ -100,4 +101,40 @@ model PasswordResetToken {
 
   @@index([userId, consumedAt, expiresAt])
   @@index([expiresAt])
+}
+
+model Conversation {
+  id        String   @id @default(cuid())
+  directKey String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  participants ConversationParticipant[]
+  messages     Message[]
+}
+
+model ConversationParticipant {
+  conversationId String
+  userId         String
+  joinedAt       DateTime @default(now())
+  lastReadAt     DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([conversationId, userId])
+  @@index([userId, lastReadAt])
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String
+  senderId       String
+  content        String   @db.VarChar(2000)
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, createdAt])
 }

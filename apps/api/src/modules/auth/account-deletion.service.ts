@@ -91,6 +91,7 @@ export class AccountDeletionFinalizer {
       });
       await tx.session.deleteMany({ where: { userId: id } });
       await tx.passwordResetToken.deleteMany({ where: { userId: id } });
+      await tx.conversation.deleteMany({ where: { participants: { some: { userId: id } } } });
       await tx.profile.deleteMany({ where: { userId: id } });
       await tx.privacySetting.deleteMany({ where: { userId: id } });
       const deleted = await tx.user.deleteMany({ where: { id, accountStatus: AccountStatus.FINALIZING, deletionFinalizationClaimId: claimId } });

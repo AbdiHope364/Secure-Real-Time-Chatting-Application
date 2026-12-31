@@ -1,16 +1,15 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Archive,
-  Bell,
   CircleHelp,
+  LayoutDashboard,
   LogOut,
   MessageCircle,
   Moon,
-  Plus,
   Search,
   Settings,
   Shield,
@@ -18,6 +17,7 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { useAuthSession } from '../../components/auth-session-provider';
+import { getConversations, type Conversation } from '../../lib/api';
 
 function LogoutButton() {
   const router = useRouter();
@@ -44,6 +44,9 @@ function MobileNav({ pathname }: { pathname: string }) {
       <Link className={pathname.startsWith('/chats') ? 'active' : ''} href="/chats" aria-label="Chats">
         <MessageCircle aria-hidden="true" /><span>Chats</span>
       </Link>
+      <Link className={pathname === '/dashboard' ? 'active' : ''} href="/dashboard" aria-label="Dashboard">
+        <LayoutDashboard aria-hidden="true" /><span>Home</span>
+      </Link>
       <Link className={pathname.startsWith('/search') ? 'active' : ''} href="/search" aria-label="Search">
         <Search aria-hidden="true" /><span>Search</span>
       </Link>
@@ -62,6 +65,9 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { session, loading } = useAuthSession();
   const [darkMode, setDarkMode] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationQuery, setConversationQuery] = useState('');
+  const [conversationError, setConversationError] = useState(false);
   const isConversation = pathname.startsWith('/chats/');
   const isChatSection = pathname === '/chats' || isConversation;
 
@@ -72,6 +78,20 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     setDarkMode(window.localStorage.getItem('securechat-theme') === 'dark');
   }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    const refresh = () => getConversations().then((items) => {
+      if (active) { setConversations(items); setConversationError(false); }
+    }).catch(() => { if (active) setConversationError(true); });
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pathname, session]);
+
+  const visibleConversations = useMemo(() => conversations.filter((conversation) =>
+    `${conversation.name} ${conversation.username} ${conversation.preview}`.toLowerCase().includes(conversationQuery.toLowerCase())), [conversationQuery, conversations]);
 
   function toggleTheme() {
     setDarkMode((current) => {
@@ -105,6 +125,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
           <span className="brand-mark" aria-hidden="true"><Shield /></span>
         </Link>
         <nav className="rail-nav" aria-label="Main navigation">
+          <Link className={pathname === '/dashboard' ? 'rail-link active' : 'rail-link'} href="/dashboard" aria-label="Dashboard" title="Dashboard"><LayoutDashboard /></Link>
           <Link className={pathname.startsWith('/chats') ? 'rail-link active' : 'rail-link'} href="/chats" aria-label="Chats" title="Chats"><MessageCircle /></Link>
           <Link className={pathname.startsWith('/search') ? 'rail-link active' : 'rail-link'} href="/search" aria-label="Search people" title="Search people"><Search /></Link>
           <Link className={pathname.startsWith('/groups') ? 'rail-link active' : 'rail-link'} href="/groups" aria-label="Groups" title="Groups"><UsersRound /></Link>
@@ -126,45 +147,21 @@ export default function MainLayout({ children }: { children: ReactNode }) {
           <div className="list-heading">
             <div><h1>Messages</h1><p>Your conversations, kept private.</p></div>
             <div className="list-heading-actions">
-              <button className="icon-button" type="button" aria-label="Notifications"><Bell /></button>
-              <Link className="icon-button" href="/groups/new" aria-label="Create a group"><Plus /></Link>
+              <Link className="icon-button" href="/search" aria-label="Start a conversation"><Search /></Link>
             </div>
           </div>
           <label className="conversation-search">
             <Search aria-hidden="true" />
             <span className="sr-only">Search conversations</span>
-            <input type="search" placeholder="Search conversations" />
+            <input type="search" placeholder="Search conversations" value={conversationQuery} onChange={(event) => setConversationQuery(event.target.value)} />
           </label>
           <nav className="conversation-nav" aria-label="Conversations">
-            <Link className={pathname === '/chats/maya' ? 'conversation active' : 'conversation'} href="/chats/maya">
-              <span className="avatar">MC<span className="online-dot" aria-label="Online" /></span>
-              <span className="conversation-copy">
-                <span className="conversation-topline"><span className="conversation-name">Maya Chen</span><time className="conversation-time">9:42 AM</time></span>
-                <span className="conversation-preview">The new session is ready.</span>
-              </span>
-              <span className="conversation-end"><span className="unread-badge" aria-label="2 unread messages">2</span></span>
-            </Link>
-            <Link className={pathname === '/chats/security-team' ? 'conversation active' : 'conversation'} href="/chats/security-team">
-              <span className="avatar group-avatar">ST</span>
-              <span className="conversation-copy">
-                <span className="conversation-topline"><span className="conversation-name">Security team</span><time className="conversation-time">Yesterday</time></span>
-                <span className="conversation-preview">Amina: I added the review notes.</span>
-              </span>
-            </Link>
-            <Link className={pathname === '/chats/leo' ? 'conversation active' : 'conversation'} href="/chats/leo">
-              <span className="avatar avatar-lilac">LM<span className="online-dot" aria-label="Online" /></span>
-              <span className="conversation-copy">
-                <span className="conversation-topline"><span className="conversation-name">Leo Martin</span><time className="conversation-time">Yesterday</time></span>
-                <span className="conversation-preview">See you tomorrow.</span>
-              </span>
-            </Link>
-            <Link className={pathname === '/chats/sara' ? 'conversation active' : 'conversation'} href="/chats/sara">
-              <span className="avatar avatar-gold">SK</span>
-              <span className="conversation-copy">
-                <span className="conversation-topline"><span className="conversation-name">Sara Kim</span><time className="conversation-time">Mon</time></span>
-                <span className="conversation-preview">Thanks for checking in 🌿</span>
-              </span>
-            </Link>
+            {visibleConversations.map((conversation) => <Link className={pathname === `/chats/${conversation.id}` ? 'conversation active' : 'conversation'} href={`/chats/${encodeURIComponent(conversation.id)}`} key={conversation.id}>
+              <span className="avatar" aria-hidden="true"><img src={`/api/users/${encodeURIComponent(conversation.userId)}/avatar`} alt="" onError={(event) => { event.currentTarget.remove(); }} />{conversation.name.slice(0, 2).toUpperCase()}</span>
+              <span className="conversation-copy"><span className="conversation-topline"><span className="conversation-name">{conversation.name}</span><time className="conversation-time">{new Date(conversation.lastMessageAt).toLocaleDateString()}</time></span><span className="conversation-preview">{conversation.preview || 'No messages yet'}</span></span>
+              {conversation.unread > 0 && <span className="conversation-end"><span className="unread-badge" aria-label={`${conversation.unread} unread messages`}>{conversation.unread}</span></span>}
+            </Link>)}
+            {!visibleConversations.length && <div className="conversation-empty"><MessageCircle aria-hidden="true" /><p>{conversationError ? 'Could not load conversations.' : conversationQuery ? 'No conversations match your search.' : 'Your conversations will appear here.'}</p>{conversationError ? <button className="text-button" type="button" onClick={() => getConversations().then((items) => { setConversations(items); setConversationError(false); }).catch(() => setConversationError(true))}>Try again</button> : !conversationQuery && <Link href="/search">Find people</Link>}</div>}
           </nav>
         </aside>
       )}

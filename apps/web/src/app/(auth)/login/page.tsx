@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Shield,
@@ -29,6 +29,14 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void refreshSession().then((session) => {
+      if (active && session) router.replace('/dashboard');
+    });
+    return () => { active = false; };
+  }, [refreshSession, router]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,7 +68,7 @@ export default function LoginPage() {
       if (response.status === 200) {
         const session = await refreshSession();
         if (session) {
-          router.replace('/profile');
+          router.replace('/dashboard');
           return;
         }
         setMessage('We could not verify your session. Please try again.');

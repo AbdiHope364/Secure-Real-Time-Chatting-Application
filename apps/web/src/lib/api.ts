@@ -1,17 +1,15 @@
 export function apiFetch(path: string, init: RequestInit = {}) {
-  return fetch(path, {
-    ...init,
-    credentials: "include",
-  });
+  return fetch(path, { ...init, credentials: 'include' });
 }
 
 export type Conversation = {
   id: string;
   name: string;
+  username: string;
+  userId: string;
   preview: string;
+  lastMessageAt: string;
   unread: number;
-  online: boolean;
-  group: boolean;
 };
 
 export type ChatMessage = {
@@ -20,35 +18,39 @@ export type ChatMessage = {
   content: string;
   sentAt: string;
   own: boolean;
-  status?: "sent" | "delivered" | "read";
+  status?: 'sent' | 'delivered' | 'read';
 };
 
-const conversations: Conversation[] = [
-  { id: "maya", name: "Maya Chen", preview: "The new session is ready.", unread: 2, online: true, group: false },
-  { id: "security-team", name: "Security team", preview: "Amina: I added the review notes.", unread: 0, online: false, group: true },
-  { id: "leo", name: "Leo Martin", preview: "See you tomorrow.", unread: 0, online: true, group: false },
-];
-
-const messages: Record<string, ChatMessage[]> = {
-  maya: [
-    { id: "m1", sender: "Maya Chen", content: "Hi! Are you reviewing the privacy flow today?", sentAt: "2026-12-28T09:12:00.000Z", own: false },
-    { id: "m2", sender: "You", content: "Yes. I am checking the account and session screens now.", sentAt: "2026-12-28T09:14:00.000Z", own: true, status: "read" },
-    { id: "m3", sender: "Maya Chen", content: "The new session is ready.", sentAt: "2026-12-28T09:16:00.000Z", own: false },
-  ],
-  "security-team": [
-    { id: "g1", sender: "Amina", content: "I added the review notes.", sentAt: "2026-12-28T08:40:00.000Z", own: false },
-  ],
-  leo: [
-    { id: "l1", sender: "Leo Martin", content: "See you tomorrow.", sentAt: "2026-12-27T18:20:00.000Z", own: false },
-  ],
-};
+export type Profile = { id: string; username: string; fullName?: string; bio?: string };
 
 export async function getConversations(): Promise<Conversation[]> {
-  await Promise.resolve();
-  return conversations;
+  const response = await apiFetch('/api/conversations');
+  if (!response.ok) throw new Error('Could not load conversations');
+  return response.json() as Promise<Conversation[]>;
 }
 
 export async function getMessages(conversationId: string): Promise<ChatMessage[]> {
-  await Promise.resolve();
-  return messages[conversationId] ?? [];
+  const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`);
+  if (!response.ok) throw new Error('Could not load messages');
+  return response.json() as Promise<ChatMessage[]>;
+}
+
+export async function sendMessage(conversationId: string, content: string): Promise<ChatMessage> {
+  const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!response.ok) throw new Error('Could not send message');
+  return response.json() as Promise<ChatMessage>;
+}
+
+export async function startConversation(userId: string): Promise<{ id: string }> {
+  const response = await apiFetch('/api/conversations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId }),
+  });
+  if (!response.ok) throw new Error('Could not start conversation');
+  return response.json() as Promise<{ id: string }>;
 }

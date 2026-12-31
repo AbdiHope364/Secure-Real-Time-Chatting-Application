@@ -36,14 +36,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f apps/api/Dockerfile -t securechat-api .
-      - run: docker build -f apps/web/Dockerfile -t securechat-web .
-      - uses: aquasecurity/trivy-action@v0.28.0
+      - name: Build web Docker image
+        run: |
+          docker build \
+            -f apps/web/Dockerfile \
+            --build-arg INTERNAL_API_URL=http://api:4000 \
+            -t securechat-web .
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: securechat-api
           severity: CRITICAL,HIGH
           exit-code: "1"
           ignore-unfixed: true
-      - uses: aquasecurity/trivy-action@v0.28.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: securechat-web
           severity: CRITICAL,HIGH

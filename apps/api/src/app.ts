@@ -9,6 +9,7 @@ import { privacyRouter } from "./modules/privacy/privacy.routes";
 import { avatarRouter } from "./modules/users/avatar.routes";
 import { searchRouter } from "./modules/users/search.routes";
 import { usersRouter } from "./modules/users/users.routes";
+import { conversationsRouter } from "./modules/conversations/conversations.routes";
 
 const noBlockedIds = async (_userId: string): Promise<string[]> => [];
 
@@ -60,6 +61,7 @@ export function createApp(authService = createAuthService(), dependencies: AppDe
   app.use("/api/users", searchRouter(db, blockedIds, authService));
   app.use("/api/users", usersRouter(db, blockedIds, authService));
   app.use("/api/users", avatarRouter(db, blockedIds, authService));
+  app.use("/api/conversations", conversationsRouter(db, authService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });
