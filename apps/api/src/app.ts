@@ -9,6 +9,8 @@ import { privacyRouter } from "./modules/privacy/privacy.routes";
 import { avatarRouter } from "./modules/users/avatar.routes";
 import { searchRouter } from "./modules/users/search.routes";
 import { usersRouter } from "./modules/users/users.routes";
+import { ConversationsService } from "./modules/conversations/conversations.service";
+import { conversationsRouter } from "./modules/conversations/conversations.routes";
 
 const noBlockedIds = async (_userId: string): Promise<string[]> => [];
 
@@ -17,7 +19,7 @@ type AppDependencies = {
   blockedIds?: (userId: string) => Promise<string[]>;
 };
 
-function createAuthService() {
+export function createAuthService() {
   if (!env.GMAIL_SMTP_USER || !env.GMAIL_SMTP_APP_PASSWORD || !env.GMAIL_FROM_ADDRESS) {
     return new AuthService(prisma);
   }
@@ -45,8 +47,13 @@ export function createApp(authService = createAuthService(), dependencies: AppDe
   app.set("trust proxy", env.TRUST_PROXY);
   app.use(express.json({ limit: "100kb" }));
 
-  app.get("/health", (_req, res) => {
-    res.status(200).json({ status: "ok" });
+  app.get(["/health", "/api/health"], async (_req, res) => {
+    try {
+      await db.$queryRaw`SELECT 1`;
+      res.status(200).json({ status: "ok", database: "connected" });
+    } catch {
+      res.status(503).json({ status: "error", database: "disconnected" });
+    }
   });
 
   app.use("/api/auth", authRouter(authService));
@@ -55,6 +62,7 @@ export function createApp(authService = createAuthService(), dependencies: AppDe
   app.use("/api/users", searchRouter(db, blockedIds, authService));
   app.use("/api/users", usersRouter(db, blockedIds, authService));
   app.use("/api/users", avatarRouter(db, blockedIds, authService));
+  app.use("/api/conversations", conversationsRouter(new ConversationsService(db), authService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

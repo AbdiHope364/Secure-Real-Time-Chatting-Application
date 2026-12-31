@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { apiFetch } from '../lib/api';
 
 export type Session = {
@@ -18,12 +19,23 @@ type SessionContextValue = {
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
+const publicPaths = new Set([
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/cancel-account-deletion',
+  '/privacy-policy',
+]);
 
 export function AuthSessionProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const sessionCheckStarted = useRef(false);
 
   const refreshSession = useCallback(async () => {
+    sessionCheckStarted.current = true;
     setLoading(true);
     try {
       const response = await apiFetch('/api/auth/session');
@@ -49,8 +61,13 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (publicPaths.has(pathname)) {
+      setLoading(false);
+      return;
+    }
+    if (sessionCheckStarted.current) return;
     void refreshSession();
-  }, [refreshSession]);
+  }, [pathname, refreshSession]);
 
   const logout = useCallback(async () => {
     try {

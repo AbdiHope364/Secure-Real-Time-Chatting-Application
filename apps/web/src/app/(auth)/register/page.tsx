@@ -1,13 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Shield,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  User,
+  AtSign,
+  Mail,
+  Lock,
+} from 'lucide-react';
 import { apiFetch } from '../../../lib/api';
-
-type RegistrationNotice = {
-  version: string;
-  summary: string;
-};
 
 type RegistrationForm = {
   fullName: string;
@@ -51,42 +58,37 @@ function validate(form: RegistrationForm): FieldErrors {
     errors.confirmPassword = 'Passwords do not match.';
   }
   if (!form.acceptedDataCollectionNotice) {
-    errors.acceptedDataCollectionNotice = 'You must acknowledge the data collection notice.';
+    errors.acceptedDataCollectionNotice =
+      'You must acknowledge the data collection notice.';
   }
 
   return errors;
 }
 
+const inputBase =
+  'w-full min-w-0 h-12 pl-11 pr-4 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition';
+
+const inputWithToggle =
+  'w-full min-w-0 h-12 pl-11 pr-12 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition';
+
+const iconCls =
+  'pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400';
+
+const labelCls = 'block text-xs font-bold text-slate-700';
+
 export default function RegisterPage() {
   const [form, setForm] = useState<RegistrationForm>(initialForm);
-  const [notice, setNotice] = useState<RegistrationNotice | null>(null);
-  const [noticeError, setNoticeError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [registered, setRegistered] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-
-    apiFetch('/api/auth/registration-notice')
-      .then(async (response) => {
-        if (!response.ok) throw new Error('notice request failed');
-        return (await response.json()) as RegistrationNotice;
-      })
-      .then((data) => {
-        if (active) setNotice(data);
-      })
-      .catch(() => {
-        if (active) setNoticeError('We could not load the registration notice. Please try again later.');
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  function update<K extends keyof RegistrationForm>(key: K, value: RegistrationForm[K]) {
+  function update<K extends keyof RegistrationForm>(
+    key: K,
+    value: RegistrationForm[K]
+  ) {
     setForm((current) => ({ ...current, [key]: value }));
     setFieldErrors((current) => ({ ...current, [key]: undefined }));
     setMessage('');
@@ -94,7 +96,7 @@ export default function RegisterPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!notice || submitting) return;
+    if (submitting) return;
 
     const errors = validate(form);
     setFieldErrors(errors);
@@ -122,7 +124,9 @@ export default function RegisterPage() {
       if (response.status === 400) {
         setMessage('Please review the registration details and try again.');
       } else if (response.status === 409) {
-        setMessage('That username or email is unavailable. Please choose different details.');
+        setMessage(
+          'That username or email is unavailable. Please choose different details.'
+        );
       } else if (response.status === 429) {
         setMessage('Too many registration attempts. Please try again later.');
       } else {
@@ -135,134 +139,397 @@ export default function RegisterPage() {
     }
   }
 
+  /* ---------------- SUCCESS STATE ---------------- */
   if (registered) {
     return (
-      <main className="mx-auto max-w-md space-y-4 p-6">
-        <h1 className="text-2xl font-semibold">Registration complete</h1>
-        <p>Your account has been created. Please log in to start a session.</p>
-        <Link className="inline-block rounded border px-4 py-2" href="/login">
-          Go to login
-        </Link>
+      <main className="relative min-h-dvh overflow-x-hidden flex items-start sm:items-center justify-center bg-white px-4 py-8 sm:py-10">
+        <div className="pointer-events-none absolute -top-32 -left-32 h-80 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-32 -right-32 h-80 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
+
+        <section className="relative w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 text-center shadow-xl shadow-slate-900/5">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600 border border-emerald-500/30">
+            <Check className="h-8 w-8" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-2xl sm:text-3xl font-black tracking-tight text-slate-900">
+            You&apos;re all set
+          </h1>
+          <p className="mt-2 text-sm text-slate-500">
+            Your account is ready. Sign in to start a private conversation.
+          </p>
+          <Link
+            href="/login"
+            className="mt-6 inline-flex h-12 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 transition hover:from-emerald-500 hover:to-teal-500"
+          >
+            Go to sign in
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </section>
       </main>
     );
   }
 
+  const strength =
+    form.password.length === 0
+      ? 0
+      : Number(form.password.length >= 8) +
+        Number(/[A-Z]/.test(form.password) && /[a-z]/.test(form.password)) +
+        Number(/\d/.test(form.password)) +
+        Number(/[^A-Za-z0-9]/.test(form.password));
+  const strengthLabel = ['Add a password', 'Needs work', 'Fair', 'Good', 'Strong'][
+    strength
+  ];
+  const strengthColors = [
+    'bg-slate-200',
+    'bg-rose-500',
+    'bg-amber-500',
+    'bg-yellow-500',
+    'bg-emerald-500',
+  ];
+
   return (
-    <main className="mx-auto max-w-md space-y-4 p-6">
-      <h1 className="text-2xl font-semibold">Create your SecureChat account</h1>
+    <main className="relative min-h-dvh overflow-x-hidden flex items-start sm:items-center justify-center bg-white px-4 py-8 sm:py-10">
+      {/* subtle emerald glow — clipped by overflow-x-hidden */}
+      <div className="pointer-events-none absolute -top-32 -left-32 h-80 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-32 -right-32 h-80 w-80 rounded-full bg-emerald-500/10 blur-3xl" />
 
-      {notice ? (
-        <section aria-labelledby="data-collection-notice" className="rounded border p-4">
-          <h2 id="data-collection-notice" className="font-medium">Data collection notice</h2>
-          <p className="mt-2">{notice.summary}</p>
-        </section>
-      ) : (
-        <p role="status">{noticeError || 'Loading data collection notice…'}</p>
-      )}
+      <section className="relative w-full max-w-md min-w-0 rounded-3xl border border-slate-200 bg-white p-5 sm:p-8 shadow-xl shadow-slate-900/5">
+        {/* Brand */}
+        <Link
+          href="/login"
+          className="flex min-w-0 items-center gap-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+        >
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/30">
+            <Shield className="h-6 w-6" />
+          </span>
+          <span className="flex min-w-0 flex-col leading-tight">
+            <strong className="truncate text-base font-black tracking-tight text-slate-900">
+              SecureChat
+            </strong>
+            <span className="truncate text-[11px] text-slate-500">
+              Private conversations, honestly protected.
+            </span>
+          </span>
+        </Link>
 
-      <form className="space-y-4" onSubmit={submit} noValidate>
-        <label className="block">
-          Full name
-          <input
-            className="block w-full rounded border p-2"
-            autoComplete="name"
-            maxLength={80}
-            required
-            value={form.fullName}
-            onChange={(event) => update('fullName', event.target.value)}
-            aria-invalid={Boolean(fieldErrors.fullName)}
-            aria-describedby={fieldErrors.fullName ? 'full-name-error' : undefined}
-          />
-          {fieldErrors.fullName && <p id="full-name-error" role="alert">{fieldErrors.fullName}</p>}
-        </label>
+        {/* Heading */}
+        <div className="mt-8 text-center">
+          <h1
+            id="register-heading"
+            className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900"
+          >
+            Create your account
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-500">
+            A quieter, more thoughtful place to talk.
+          </p>
+        </div>
 
-        <label className="block">
-          Username
-          <input
-            className="block w-full rounded border p-2"
-            autoComplete="username"
-            maxLength={32}
-            minLength={3}
-            pattern="[A-Za-z0-9_]+"
-            required
-            value={form.username}
-            onChange={(event) => update('username', event.target.value)}
-            aria-invalid={Boolean(fieldErrors.username)}
-            aria-describedby={fieldErrors.username ? 'username-error' : undefined}
-          />
-          {fieldErrors.username && <p id="username-error" role="alert">{fieldErrors.username}</p>}
-        </label>
+        <form
+          onSubmit={submit}
+          noValidate
+          autoComplete="off"
+          className="mt-8 space-y-4"
+        >
+          <div className="hidden" aria-hidden="true">
+            <input type="text" name="fake-user" autoComplete="off" />
+            <input type="password" name="fake-pass" autoComplete="new-password" />
+          </div>
 
-        <label className="block">
-          Email
-          <input
-            className="block w-full rounded border p-2"
-            type="email"
-            autoComplete="email"
-            maxLength={254}
-            required
-            value={form.email}
-            onChange={(event) => update('email', event.target.value)}
-            aria-invalid={Boolean(fieldErrors.email)}
-            aria-describedby={fieldErrors.email ? 'email-error' : undefined}
-          />
-          {fieldErrors.email && <p id="email-error" role="alert">{fieldErrors.email}</p>}
-        </label>
+          {message && (
+            <p
+              className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-700"
+              role="alert"
+            >
+              <AlertCircle
+                className="h-4 w-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 break-words">{message}</span>
+            </p>
+          )}
 
-        <label className="block">
-          Password
-          <input
-            className="block w-full rounded border p-2"
-            type="password"
-            autoComplete="new-password"
-            minLength={8}
-            maxLength={128}
-            required
-            value={form.password}
-            onChange={(event) => update('password', event.target.value)}
-            aria-invalid={Boolean(fieldErrors.password)}
-            aria-describedby={fieldErrors.password ? 'password-error' : undefined}
-          />
-          {fieldErrors.password && <p id="password-error" role="alert">{fieldErrors.password}</p>}
-        </label>
+          {/* Full name */}
+          <div className="space-y-1.5">
+            <label className={labelCls} htmlFor="reg-fullName">
+              Full name
+            </label>
+            <div className="relative min-w-0">
+              <User className={iconCls} />
+              <input
+                id="reg-fullName"
+                className={inputBase}
+                autoComplete="off"
+                maxLength={80}
+                required
+                value={form.fullName}
+                placeholder="Your name"
+                onChange={(e) => update('fullName', e.target.value)}
+                aria-invalid={Boolean(fieldErrors.fullName)}
+                aria-describedby={
+                  fieldErrors.fullName ? 'full-name-error' : undefined
+                }
+              />
+            </div>
+            {fieldErrors.fullName && (
+              <p
+                id="full-name-error"
+                className="text-xs text-rose-600 break-words"
+                role="alert"
+              >
+                {fieldErrors.fullName}
+              </p>
+            )}
+          </div>
 
-        <label className="block">
-          Confirm password
-          <input
-            className="block w-full rounded border p-2"
-            type="password"
-            autoComplete="new-password"
-            minLength={8}
-            maxLength={128}
-            required
-            value={form.confirmPassword}
-            onChange={(event) => update('confirmPassword', event.target.value)}
-            aria-invalid={Boolean(fieldErrors.confirmPassword)}
-            aria-describedby={fieldErrors.confirmPassword ? 'confirm-password-error' : undefined}
-          />
-          {fieldErrors.confirmPassword && <p id="confirm-password-error" role="alert">{fieldErrors.confirmPassword}</p>}
-        </label>
+          {/* Username */}
+          <div className="space-y-1.5">
+            <label className={labelCls} htmlFor="reg-username">
+              Username
+            </label>
+            <div className="relative min-w-0">
+              <AtSign className={iconCls} />
+              <input
+                id="reg-username"
+                className={inputBase}
+                autoComplete="off"
+                maxLength={32}
+                minLength={3}
+                pattern="[A-Za-z0-9_]+"
+                required
+                value={form.username}
+                placeholder="Choose a username"
+                onChange={(e) => update('username', e.target.value)}
+                aria-invalid={Boolean(fieldErrors.username)}
+                aria-describedby={
+                  fieldErrors.username ? 'username-error' : undefined
+                }
+              />
+            </div>
+            {fieldErrors.username && (
+              <p
+                id="username-error"
+                className="text-xs text-rose-600 break-words"
+                role="alert"
+              >
+                {fieldErrors.username}
+              </p>
+            )}
+          </div>
 
-        <label className="flex gap-2">
-          <input
-            type="checkbox"
-            checked={form.acceptedDataCollectionNotice}
-            onChange={(event) => update('acceptedDataCollectionNotice', event.target.checked)}
-            required
-            aria-invalid={Boolean(fieldErrors.acceptedDataCollectionNotice)}
-            aria-describedby={fieldErrors.acceptedDataCollectionNotice ? 'notice-acknowledgement-error' : undefined}
-          />
-          I have read and acknowledge the data collection notice.
-        </label>
-        {fieldErrors.acceptedDataCollectionNotice && (
-          <p id="notice-acknowledgement-error" role="alert">{fieldErrors.acceptedDataCollectionNotice}</p>
-        )}
+          {/* Email */}
+          <div className="space-y-1.5">
+            <label className={labelCls} htmlFor="reg-email">
+              Email
+            </label>
+            <div className="relative min-w-0">
+              <Mail className={iconCls} />
+              <input
+                id="reg-email"
+                className={inputBase}
+                type="email"
+                autoComplete="off"
+                maxLength={254}
+                required
+                value={form.email}
+                placeholder="you@example.com"
+                onChange={(e) => update('email', e.target.value)}
+                aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={
+                  fieldErrors.email ? 'email-error' : undefined
+                }
+              />
+            </div>
+            {fieldErrors.email && (
+              <p
+                id="email-error"
+                className="text-xs text-rose-600 break-words"
+                role="alert"
+              >
+                {fieldErrors.email}
+              </p>
+            )}
+          </div>
 
-        <button className="rounded border px-4 py-2 disabled:opacity-50" type="submit" disabled={!notice || submitting}>
-          {submitting ? 'Creating account…' : 'Create account'}
-        </button>
-        {message && <p role="alert">{message}</p>}
-      </form>
+          {/* Password */}
+          <div className="space-y-1.5">
+            <label className={labelCls} htmlFor="reg-password">
+              Password
+            </label>
+            <div className="relative min-w-0">
+              <Lock className={iconCls} />
+              <input
+                id="reg-password"
+                className={inputWithToggle}
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+                value={form.password}
+                placeholder="At least 8 characters"
+                onChange={(e) => update('password', e.target.value)}
+                aria-invalid={Boolean(fieldErrors.password)}
+                aria-describedby={
+                  fieldErrors.password ? 'password-error' : 'password-strength'
+                }
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-xl text-slate-400 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 transition"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+
+            <div className="flex gap-1.5" aria-hidden="true">
+              {[1, 2, 3, 4].map((level) => (
+                <span
+                  key={level}
+                  className={`h-1.5 flex-1 rounded-full transition-colors ${
+                    strength >= level ? strengthColors[strength] : 'bg-slate-200'
+                  }`}
+                />
+              ))}
+            </div>
+            <span
+              className="block text-[11px] text-slate-500"
+              id="password-strength"
+            >
+              Password strength: {strengthLabel}
+            </span>
+            {fieldErrors.password && (
+              <p
+                id="password-error"
+                className="text-xs text-rose-600 break-words"
+                role="alert"
+              >
+                {fieldErrors.password}
+              </p>
+            )}
+          </div>
+
+          {/* Confirm password */}
+          <div className="space-y-1.5">
+            <label className={labelCls} htmlFor="reg-confirmPassword">
+              Confirm password
+            </label>
+            <div className="relative min-w-0">
+              <Lock className={iconCls} />
+              <input
+                id="reg-confirmPassword"
+                className={inputWithToggle}
+                type={showConfirm ? 'text' : 'password'}
+                autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
+                required
+                value={form.confirmPassword}
+                placeholder="Enter your password again"
+                onChange={(e) => update('confirmPassword', e.target.value)}
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                aria-describedby={
+                  fieldErrors.confirmPassword
+                    ? 'confirm-password-error'
+                    : undefined
+                }
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((v) => !v)}
+                aria-label={showConfirm ? 'Hide password' : 'Show password'}
+                className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-xl text-slate-400 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 transition"
+              >
+                {showConfirm ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+            {fieldErrors.confirmPassword && (
+              <p
+                id="confirm-password-error"
+                className="text-xs text-rose-600 break-words"
+                role="alert"
+              >
+                {fieldErrors.confirmPassword}
+              </p>
+            )}
+          </div>
+
+          {/* Acknowledgement */}
+          <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 cursor-pointer transition hover:border-slate-300">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-emerald-600"
+              checked={form.acceptedDataCollectionNotice}
+              onChange={(e) =>
+                update('acceptedDataCollectionNotice', e.target.checked)
+              }
+              required
+              aria-invalid={Boolean(fieldErrors.acceptedDataCollectionNotice)}
+              aria-describedby={
+                fieldErrors.acceptedDataCollectionNotice
+                  ? 'notice-acknowledgement-error'
+                  : undefined
+              }
+            />
+            <span className="min-w-0 text-[11px] leading-relaxed text-slate-600 break-words">
+              I have read and acknowledge the{' '}
+              <Link
+                href="/privacy-policy"
+                className="font-bold text-emerald-600 underline"
+              >
+                data collection notice
+              </Link>
+              .
+            </span>
+          </label>
+          {fieldErrors.acceptedDataCollectionNotice && (
+            <p
+              id="notice-acknowledgement-error"
+              className="text-xs text-rose-600 break-words"
+              role="alert"
+            >
+              {fieldErrors.acceptedDataCollectionNotice}
+            </p>
+          )}
+
+          <button
+            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/25 transition hover:from-emerald-500 hover:to-teal-500 disabled:cursor-not-allowed disabled:opacity-50"
+            type="submit"
+            disabled={submitting}
+          >
+            {submitting ? (
+              <>
+                <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                Creating account…
+              </>
+            ) : (
+              <>
+                Create account
+                <ArrowRight className="h-4 w-4" />
+              </>
+            )}
+          </button>
+        </form>
+
+        <p className="mt-6 text-center text-sm text-slate-500">
+          Already have an account?{' '}
+          <Link
+            href="/login"
+            className="font-bold text-emerald-600 hover:underline"
+          >
+            Sign in
+          </Link>
+        </p>
+      </section>
     </main>
   );
 }

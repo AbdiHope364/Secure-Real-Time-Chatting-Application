@@ -142,7 +142,10 @@ describe("Gmail password-reset delivery", () => {
         text: expect.stringContaining("https://securechat.example/reset-password?source=email&token=reset-token_-"),
       }),
     );
-    const message = sendMail.mock.calls[0][0];
+    const [sendMailCall] = sendMail.mock.calls;
+    expect(sendMailCall).toBeDefined();
+    if (!sendMailCall) throw new Error("Expected reset email to be sent");
+    const message = sendMailCall[0];
     expect(JSON.stringify(message)).not.toContain(config.smtpAppPassword);
     expect(message).not.toHaveProperty("auth");
   });
@@ -240,7 +243,10 @@ describe("AuthService", () => {
       password: "correct horse battery staple",
     });
 
-    const data = create.mock.calls[0][0].data;
+    const [createCall] = create.mock.calls;
+    expect(createCall).toBeDefined();
+    if (!createCall) throw new Error("Expected registration to create a user");
+    const data = createCall[0].data;
     expect(data.usernameNormalized).toBe("alice_1");
     expect(data.emailNormalized).toBe("alice@example.com");
     expect(data.passwordHash).toMatch(/^\$argon2id\$/);
@@ -351,11 +357,17 @@ describe("AuthService", () => {
     );
 
     await service.requestPasswordReset("alice@example.com");
-    const token = deliver.mock.calls[0][0].token as string;
-    const stored = create.mock.calls[0][0].data.tokenHash as Uint8Array;
+    const [deliverCall] = deliver.mock.calls;
+    expect(deliverCall).toBeDefined();
+    if (!deliverCall) throw new Error("Expected password reset token to be delivered");
+    const [createCall] = create.mock.calls;
+    expect(createCall).toBeDefined();
+    if (!createCall) throw new Error("Expected password reset token to be stored");
+    const token = deliverCall[0].token as string;
+    const stored = createCall[0].data.tokenHash as Uint8Array;
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(Buffer.from(stored).equals(hashToken(token))).toBe(true);
-    expect(JSON.stringify(create.mock.calls[0][0])).not.toContain(token);
+    expect(JSON.stringify(createCall[0])).not.toContain(token);
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
   });
 

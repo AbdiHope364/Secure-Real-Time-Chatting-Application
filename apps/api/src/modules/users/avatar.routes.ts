@@ -1,12 +1,10 @@
-import { Router, type Request, type RequestHandler } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { authenticate } from '../../middleware/authenticate';
 import { requireSameOrigin } from '../../middleware/csrf';
 import type { AuthService } from '../auth/auth.service';
 import { canView, type Audience } from '../privacy/privacy.service';
 import { AVATAR_DIR, deleteAvatarFile, saveAvatar, upload } from './avatar.service';
-
-type AuthRequest = Request & { userId?: string };
 
 type AvatarStore = {
     user: {
@@ -85,7 +83,7 @@ export function avatarRouter(db: AvatarStore, blockedIds: (userId: string) => Pr
             return;
         }
         const settings = await db.privacySetting.findUnique({ where: { userId: ownerId } });
-        const audience = settings?.profileVisibility ?? 'CONTACTS';
+        const audience = settings?.profileVisibility ?? 'NOBODY';
         const profile = await db.profile.findUnique({ where: { userId: ownerId } });
         if (!canView(audience, ownerId === viewerId) || !profile?.avatarFile) {
             res.sendStatus(404);
