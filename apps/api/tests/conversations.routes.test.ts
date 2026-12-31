@@ -1,62 +1,222 @@
-import express from 'express';
-import request from 'supertest';
-import { expect, test, vi } from 'vitest';
-import { env } from '../src/config/env';
-import type { AuthService } from '../src/modules/auth/auth.service';
-import { conversationsRouter } from '../src/modules/conversations/conversations.routes';
-import type { PrismaClient } from '@prisma/client';
+import express from "express";
+import request from "supertest";
+import { expect, test, vi } from "vitest";
+import { env } from "../src/config/env";
+import type { AuthService } from "../src/modules/auth/auth.service";
+import {
+  conversationsRouter,
+} from "../src/modules/conversations/conversations.routes";
+import type { ConversationsService } from "../src/modules/conversations/conversations.service";
 
 const cookie = `${env.SESSION_COOKIE_NAME}=me`;
-const conversation = { id: 'c1', updatedAt: new Date('2026-12-30T10:00:00Z'), participants: [
-  { userId: 'me', lastReadAt: new Date('2026-12-30T09:00:00Z'), user: { id: 'me', username: 'me' } },
-  { userId: 'them', lastReadAt: new Date('2026-12-30T09:00:00Z'), user: { id: 'them', username: 'them' } },
-], messages: [{ id: 'm1', content: 'Persisted text', createdAt: new Date('2026-12-30T09:30:00Z') }] };
+const conversationId = "clxxxxxxxxxxxxxxxxxxxxxxxx";
+const memberId = "clyyyyyyyyyyyyyyyyyyyyyyyy";
 
-function setup(overrides: Record<string, unknown> = {}) {
-  const db = {
-    conversation: { findMany: vi.fn(async () => [conversation]), findUnique: vi.fn(async () => null), create: vi.fn(async () => ({ id: 'c1' })), update: vi.fn(async () => ({})), deleteMany: vi.fn(async () => ({ count: 0 })) },
-    conversationParticipant: { findUnique: vi.fn(async () => ({ userId: 'me', lastReadAt: new Date(0) })), update: vi.fn(async () => ({})) },
-    message: { count: vi.fn(async () => 1), findMany: vi.fn(async () => [{ id: 'm1', senderId: 'them', content: 'Persisted text', createdAt: new Date('2026-12-30T09:30:00Z'), sender: { username: 'them' } }]), create: vi.fn(async () => ({ id: 'm2', senderId: 'me', content: 'Saved message', createdAt: new Date(), sender: { username: 'me' } })) },
-    user: { findFirst: vi.fn(async () => ({ id: 'them' })) },
-    $transaction: vi.fn(async (operation: (tx: unknown) => unknown) => operation(db)),
-    ...overrides,
-  };
-  const authService = { validateSession: vi.fn(async () => ({ sessionId: 's1', userId: 'me', username: 'me', expiresAt: new Date(Date.now() + 60_000) })) } as unknown as AuthService;
+function setup() {
+  const service = {
+    listForUser: vi.fn().mockResolvedValue([
+      {
+        id: conversationId,
+        type: "DIRECT",
+        name: "them",
+        otherUserId: memberId,
+        memberCount: 2,
+        role: "MEMBER",
+        updatedAt: new Date("2026-12-30T10:00:00Z"),
+        lastMessage: {
+          id: "clzzzzzzzzzzzzzzzzzzzzzzz",
+          content: "Persisted text",
+          sentAt: new Date("2026-12-30T09:30:00Z"),
+          sender: "them",
+        },
+      },
+    ]),
+    createDirect: vi.fn().mockResolvedValue({ id: conversationId }),
+    createGroup: vi.fn().mockResolvedValue({ id: conversationId, name: "Test group" }),
+    getConversationDetails: vi.fn().mockResolvedValue({
+      id: conversationId,
+      name: "Test group",
+      members: [],
+    }),
+    getMessages: vi.fn().mockResolvedValue({
+      messages: [
+        {
+          id: "clzzzzzzzzzzzzzzzzzzzzzzz",
+          conversationId,
+          senderId: memberId,
+          sender: "them",
+          content: "Persisted text",
+          sentAt: new Date("2026-12-30T09:30:00Z"),
+          own: false,
+        },
+      ],
+      hasMore: false,
+    }),
+    addGroupMember: vi.fn().mockResolvedValue(undefined),
+    removeGroupMember: vi.fn().mockResolvedValue(undefined),
+    setGroupMemberRole: vi.fn().mockResolvedValue(undefined),
+    leaveGroup: vi.fn().mockResolvedValue(undefined),
+  } as unknown as ConversationsService;
+
+  const authService = {
+    validateSession: vi.fn().mockResolvedValue({
+      sessionId: "s1",
+      userId: "me",
+      username: "me",
+      expiresAt: new Date(Date.now() + 60_000),
+    }),
+  } as unknown as AuthService;
+
   const app = express();
   app.use(express.json());
-  app.use('/api/conversations', conversationsRouter(db as unknown as PrismaClient, authService));
-  return { app, db };
+  app.use("/api/conversations", conversationsRouter(service, authService));
+
+  return { app, service, authService };
 }
 
-test('lists persisted conversations and calculated unread messages for the current user', async () => {
-  const { app, db } = setup();
-  const response = await request(app).get('/api/conversations').set('Cookie', cookie);
+test("requires authentication to access conversations", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app).get("/api/conversations");
+
+  expect(response.status).toBe(401);
+  expect(service.listForUser).not.toHaveBeenCalled();
+});
+
+test("lists conversations belonging to the authenticated user", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .get("/api/conversations")
+    .set("Cookie", cookie);
+
   expect(response.status).toBe(200);
-  expect(response.body).toEqual([expect.objectContaining({ id: 'c1', name: 'them', preview: 'Persisted text', unread: 1 })]);
-  expect(db.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { participants: { some: { userId: 'me' } } } }));
+  expect(response.body.conversations).toHaveLength(1);
+  expect(response.body.conversations[0]).toMatchObject({
+    id: conversationId,
+    name: "them",
+    type: "DIRECT",
+  });
+  expect(service.listForUser).toHaveBeenCalledWith("me");
 });
 
-test('finds or creates a direct conversation without allowing self-conversations', async () => {
-  const { app, db } = setup();
-  const invalid = await request(app).post('/api/conversations').set('Cookie', cookie).set('Origin', env.APP_ORIGIN).send({ userId: 'me' });
-  expect(invalid.status).toBe(400);
-  expect(db.user.findFirst).not.toHaveBeenCalled();
-  const response = await request(app).post('/api/conversations').set('Cookie', cookie).set('Origin', env.APP_ORIGIN).send({ userId: 'them' });
+test("rejects invalid direct conversation requests", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .post("/api/conversations/direct")
+    .set("Cookie", cookie)
+    .set("Origin", env.APP_ORIGIN)
+    .send({ userId: "invalid-id" });
+
+  expect(response.status).toBe(400);
+  expect(service.createDirect).not.toHaveBeenCalled();
+});
+
+test("creates a direct conversation for the authenticated user", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .post("/api/conversations/direct")
+    .set("Cookie", cookie)
+    .set("Origin", env.APP_ORIGIN)
+    .send({ userId: memberId });
+
   expect(response.status).toBe(200);
-  expect(response.body).toEqual({ id: 'c1' });
+  expect(response.body).toEqual({
+    conversation: { id: conversationId },
+  });
+  expect(service.createDirect).toHaveBeenCalledWith("me", memberId);
 });
 
-test('does not expose message history without conversation membership', async () => {
-  const { app, db } = setup({ conversationParticipant: { findUnique: vi.fn(async () => null), update: vi.fn() } });
-  const response = await request(app).get('/api/conversations/c1/messages').set('Cookie', cookie);
-  expect(response.status).toBe(404);
-  expect(db.message.findMany).not.toHaveBeenCalled();
-});
+test("creates a group conversation with validated member IDs", async () => {
+  const { app, service } = setup();
 
-test('persists a message as the authenticated sender after checking membership', async () => {
-  const { app, db } = setup();
-  const response = await request(app).post('/api/conversations/c1/messages').set('Cookie', cookie).set('Origin', env.APP_ORIGIN).send({ content: '  Saved message  ' });
+  const response = await request(app)
+    .post("/api/conversations/groups")
+    .set("Cookie", cookie)
+    .set("Origin", env.APP_ORIGIN)
+    .send({
+      name: "  Test group  ",
+      memberIds: [memberId],
+    });
+
   expect(response.status).toBe(201);
-  expect(response.body).toEqual(expect.objectContaining({ sender: 'me', content: 'Saved message', own: true }));
-  expect(db.message.create).toHaveBeenCalledWith(expect.objectContaining({ data: { conversationId: 'c1', senderId: 'me', content: 'Saved message' } }));
+  expect(response.body.conversation).toMatchObject({
+    id: conversationId,
+    name: "Test group",
+  });
+  expect(service.createGroup).toHaveBeenCalledWith(
+    "me",
+    "Test group",
+    [memberId],
+  );
+});
+
+test("rejects duplicate group member IDs", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .post("/api/conversations/groups")
+    .set("Cookie", cookie)
+    .set("Origin", env.APP_ORIGIN)
+    .send({
+      name: "Test group",
+      memberIds: [memberId, memberId],
+    });
+
+  expect(response.status).toBe(400);
+  expect(service.createGroup).not.toHaveBeenCalled();
+});
+
+test("returns conversation details for the authenticated member", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .get(`/api/conversations/${conversationId}`)
+    .set("Cookie", cookie);
+
+  expect(response.status).toBe(200);
+  expect(response.body.conversation).toMatchObject({
+    id: conversationId,
+    name: "Test group",
+  });
+  expect(service.getConversationDetails).toHaveBeenCalledWith(
+    "me",
+    conversationId,
+  );
+});
+
+test("returns persisted message history for the conversation", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .get(`/api/conversations/${conversationId}/messages`)
+    .set("Cookie", cookie);
+
+  expect(response.status).toBe(200);
+  expect(response.body.messages).toHaveLength(1);
+  expect(response.body.messages[0]).toMatchObject({
+    conversationId,
+    content: "Persisted text",
+    own: false,
+  });
+  expect(response.body.hasMore).toBe(false);
+  expect(service.getMessages).toHaveBeenCalledWith(
+    "me",
+    conversationId,
+    undefined,
+    50,
+  );
+});
+
+test("rejects invalid conversation IDs in message history requests", async () => {
+  const { app, service } = setup();
+
+  const response = await request(app)
+    .get("/api/conversations/invalid-id/messages")
+    .set("Cookie", cookie);
+
+  expect(response.status).toBe(400);
+  expect(service.getMessages).not.toHaveBeenCalled();
 });

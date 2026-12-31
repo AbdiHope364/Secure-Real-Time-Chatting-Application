@@ -10,13 +10,25 @@ const { loadEnvConfig } = nextEnv;
 loadEnvConfig(resolve(webDirectory, "../.."));
 
 const isDev = process.env.NODE_ENV !== "production";
+function getWebSocketOrigin() {
+  const appOrigin = process.env.APP_ORIGIN;
+  if (!appOrigin) return isDev ? "ws:" : "";
+
+  const origin = new URL(appOrigin);
+  if (!["http:", "https:"].includes(origin.protocol)) {
+    throw new Error("APP_ORIGIN must use HTTP or HTTPS");
+  }
+  return `${origin.protocol === "https:" ? "wss:" : "ws:"}//${origin.host}`;
+}
+
+const webSocketOrigin = getWebSocketOrigin();
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws:" : ""}`,
+  `connect-src 'self'${webSocketOrigin ? ` ${webSocketOrigin}` : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

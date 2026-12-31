@@ -25,6 +25,16 @@ enum AccountStatus {
   FINALIZING
 }
 
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+enum ConversationRole {
+  ADMIN
+  MEMBER
+}
+
 model PrivacySetting {
   userId            String   @id
   profileVisibility Audience @default(NOBODY)
@@ -38,29 +48,93 @@ model PrivacySetting {
 }
 
 model User {
-  id                 String   @id @default(cuid())
-  fullName           String
-  username           String
-  usernameNormalized String   @unique
-  email              String
-  emailNormalized    String   @unique
-  passwordHash       String
-  accountStatus      AccountStatus @default(ACTIVE)
-  deletionRequestedAt DateTime?
-  deletionDueAt      DateTime?
+  id                            String        @id @default(cuid())
+  fullName                      String
+  username                      String
+  usernameNormalized            String        @unique
+  email                         String
+  emailNormalized               String        @unique
+  passwordHash                  String
+  accountStatus                 AccountStatus @default(ACTIVE)
+  deletionRequestedAt           DateTime?
+  deletionDueAt                 DateTime?
   deletionFinalizationStartedAt DateTime?
-  deletionFinalizationClaimId String?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  deletionFinalizationClaimId   String?
+  createdAt                     DateTime      @default(now())
+  updatedAt                     DateTime      @updatedAt
 
   profile             Profile?
   privacy             PrivacySetting?
   sessions            Session[]
   passwordResetTokens PasswordResetToken[]
-  conversationParticipants ConversationParticipant[]
-  sentMessages Message[]
+  createdConversations Conversation[] @relation("ConversationCreator")
+  conversationMembers ConversationMember[]
+  messages Message[]
 
   @@index([accountStatus, deletionDueAt])
+}
+
+model Conversation {
+  id          String           @id @default(cuid())
+  type        ConversationType
+  name        String?          @db.VarChar(60)
+  directKey   String?          @unique
+  createdById String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  createdBy User?                @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  members   ConversationMember[]
+  messages  Message[]
+
+  @@index([type, updatedAt])
+}
+
+model ConversationMember {
+  conversationId String
+  userId         String
+  role           ConversationRole @default(MEMBER)
+  joinedAt       DateTime         @default(now())
+  leftAt         DateTime?
+
+  conversation Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  receipts     MessageReceipt[]
+
+  @@id([conversationId, userId])
+  @@index([userId, leftAt, conversationId])
+}
+
+model Message {
+  id              String   @id @default(cuid())
+  conversationId  String
+  senderId        String?
+  clientMessageId String
+  content         String   @db.VarChar(2000)
+  createdAt       DateTime @default(now())
+
+  conversation Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User?            @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  receipts     MessageReceipt[]
+
+  @@unique([id, conversationId])
+  @@unique([senderId, clientMessageId])
+  @@index([conversationId, createdAt, id])
+  @@index([senderId])
+}
+
+model MessageReceipt {
+  messageId      String
+  userId         String
+  conversationId String
+  deliveredAt    DateTime?
+  readAt         DateTime?
+
+  message Message            @relation(fields: [messageId, conversationId], references: [id, conversationId], onDelete: Cascade)
+  member  ConversationMember @relation(fields: [conversationId, userId], references: [conversationId, userId], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId, conversationId, readAt])
 }
 
 model UsernameReservation {
@@ -101,40 +175,4 @@ model PasswordResetToken {
 
   @@index([userId, consumedAt, expiresAt])
   @@index([expiresAt])
-}
-
-model Conversation {
-  id        String   @id @default(cuid())
-  directKey String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  participants ConversationParticipant[]
-  messages     Message[]
-}
-
-model ConversationParticipant {
-  conversationId String
-  userId         String
-  joinedAt       DateTime @default(now())
-  lastReadAt     DateTime @default(now())
-
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@id([conversationId, userId])
-  @@index([userId, lastReadAt])
-}
-
-model Message {
-  id             String   @id @default(cuid())
-  conversationId String
-  senderId       String
-  content        String   @db.VarChar(2000)
-  createdAt      DateTime @default(now())
-
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  sender       User         @relation(fields: [senderId], references: [id], onDelete: Restrict)
-
-  @@index([conversationId, createdAt])
 }

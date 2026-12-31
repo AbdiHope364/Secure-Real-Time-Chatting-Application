@@ -58,7 +58,9 @@ describe("AccountDeletionFinalizer", () => {
     expect(reservation.create.expiresAt.getTime()).toBeGreaterThanOrEqual(finalizationStartedAt + 90 * 24 * 60 * 60 * 1000);
     expect(deleteSessions).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deleteResetTokens).toHaveBeenCalledWith({ where: { userId: "user-1" } });
-    expect(deleteConversations).toHaveBeenCalledWith({ where: { participants: { some: { userId: "user-1" } } } });
+expect(deleteConversations).toHaveBeenCalledWith({
+  where: { members: { some: { userId: "user-1" } } },
+});
     expect(deleteProfile).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deletePrivacy).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deleteUser).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "user-1", accountStatus: "FINALIZING", deletionFinalizationClaimId: expect.any(String) }) });

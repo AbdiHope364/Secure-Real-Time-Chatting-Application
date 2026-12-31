@@ -460,6 +460,9 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .member-row-copy strong, .member-row-copy span { display: block; }
 .member-row-copy strong { font-size: 13px; }
 .member-row-copy span { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.member-actions { display: flex; align-items: center; gap: 4px; }
+.member-actions .button-secondary { min-height: 36px; padding: 0 9px; font-size: 10px; }
+.member-actions .icon-button { width: 36px; height: 36px; }
 .user-result-main { flex: 1; min-width: 0; }
 .user-result-main strong, .user-result-main span { display: block; }
 .user-result-main strong { font-size: 13px; }

@@ -12,6 +12,7 @@
   "dependencies": {
     "@prisma/client": "7.10.1",
     "@securechat/database": "workspace:*",
+    "@securechat/shared": "workspace:*",
     "argon2": "0.45.3",
     "dotenv": "^16.6.1",
     "express": "5",
@@ -20,6 +21,7 @@
     "nodemailer": "^11.1.0",
     "prisma": "7.10.1",
     "sharp": "0.35.6",
+    "socket.io": "^4.8.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -27,6 +29,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "26",
     "@types/supertest": "6",
+    "socket.io-client": "^4.8.1",
     "supertest": "7",
     "tsx": "^4.20.5",
     "vitest": "^4.1.12"

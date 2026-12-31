@@ -17,6 +17,7 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { useAuthSession } from '../../components/auth-session-provider';
+import { useRealtime, SOCKET_EVENTS } from '../../components/realtime-provider';
 import { getConversations, type Conversation } from '../../lib/api';
 
 function LogoutButton() {
@@ -64,10 +65,12 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { session, loading } = useAuthSession();
+  const { socket } = useRealtime();
   const [darkMode, setDarkMode] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationQuery, setConversationQuery] = useState('');
   const [conversationError, setConversationError] = useState(false);
+  const [presence, setPresence] = useState<Record<string, boolean>>({});
   const isConversation = pathname.startsWith('/chats/');
   const isChatSection = pathname === '/chats' || isConversation;
 
@@ -92,6 +95,33 @@ export default function MainLayout({ children }: { children: ReactNode }) {
 
   const visibleConversations = useMemo(() => conversations.filter((conversation) =>
     `${conversation.name} ${conversation.username} ${conversation.preview}`.toLowerCase().includes(conversationQuery.toLowerCase())), [conversationQuery, conversations]);
+
+  useEffect(() => {
+    if (!socket) return;
+
+    const updatePresence = (update: { userId: string; online?: boolean }) => {
+      if (update.online !== undefined) {
+        setPresence((current) => ({ ...current, [update.userId]: update.online! }));
+      }
+    };
+
+    const refreshConversations = () => {
+      void getConversations()
+        .then((items) => {
+          setConversations(items);
+          setConversationError(false);
+        })
+        .catch(() => setConversationError(true));
+    };
+
+    socket.on(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
+    socket.on(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
+
+    return () => {
+      socket.off(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
+      socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
+    };
+  }, [socket]);
 
   function toggleTheme() {
     setDarkMode((current) => {
@@ -157,7 +187,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
           </label>
           <nav className="conversation-nav" aria-label="Conversations">
             {visibleConversations.map((conversation) => <Link className={pathname === `/chats/${conversation.id}` ? 'conversation active' : 'conversation'} href={`/chats/${encodeURIComponent(conversation.id)}`} key={conversation.id}>
-              <span className="avatar" aria-hidden="true"><img src={`/api/users/${encodeURIComponent(conversation.userId)}/avatar`} alt="" onError={(event) => { event.currentTarget.remove(); }} />{conversation.name.slice(0, 2).toUpperCase()}</span>
+              <span className={`avatar ${conversation.group ? 'group-avatar' : ''}`} aria-hidden="true"><img src={`/api/users/${encodeURIComponent(conversation.userId)}/avatar`} alt="" onError={(event) => { event.currentTarget.remove(); }} />{conversation.name.slice(0, 2).toUpperCase()}{conversation.otherUserId && presence[conversation.otherUserId] && <span className="online-dot" aria-label="Online" />}</span>
               <span className="conversation-copy"><span className="conversation-topline"><span className="conversation-name">{conversation.name}</span><time className="conversation-time">{new Date(conversation.lastMessageAt).toLocaleDateString()}</time></span><span className="conversation-preview">{conversation.preview || 'No messages yet'}</span></span>
               {conversation.unread > 0 && <span className="conversation-end"><span className="unread-badge" aria-label={`${conversation.unread} unread messages`}>{conversation.unread}</span></span>}
             </Link>)}

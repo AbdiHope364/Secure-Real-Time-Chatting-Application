@@ -1,123 +1,200 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
-import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
-import { z } from 'zod';
-import { authenticate } from '../../middleware/authenticate';
-import { requireSameOrigin } from '../../middleware/csrf';
-import type { AuthService } from '../auth/auth.service';
+import { Router } from "express";
+import {
+  addGroupMemberSchema,
+  createDirectConversationSchema,
+  createGroupSchema,
+  setGroupMemberRoleSchema,
+} from "@securechat/shared";
+import { z } from "zod";
+import { authenticate } from "../../middleware/authenticate";
+import { requireSameOrigin } from "../../middleware/csrf";
+import type { AuthService } from "../auth/auth.service";
+import {
+  ConversationForbiddenError,
+  ConversationConflictError,
+  ConversationNotFoundError,
+  ConversationsService,
+  GroupMemberLimitError,
+  InvalidConversationError,
+  LastGroupAdminError,
+} from "./conversations.service";
 
-const createSchema = z.object({ userId: z.string().min(1).max(64) });
-const messageSchema = z.object({ content: z.string().trim().min(1).max(2000) });
+const conversationIdSchema = z.string().cuid();
+const historyQuerySchema = z.object({
+  before: z.string().cuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+}).strict();
 
-export function conversationsRouter(db: PrismaClient, authService: AuthService) {
+function sendConversationError(error: unknown, res: import("express").Response, next: import("express").NextFunction) {
+  if (error instanceof ConversationNotFoundError) {
+    res.status(404).json({ error: "Conversation not found" });
+    return;
+  }
+  if (error instanceof ConversationForbiddenError) {
+    res.status(403).json({ error: "Group administrator access required" });
+    return;
+  }
+  if (error instanceof ConversationConflictError) {
+    res.status(409).json({ error: "The group changed while processing this request" });
+    return;
+  }
+  if (error instanceof GroupMemberLimitError) {
+    res.status(409).json({ error: "Group member limit reached" });
+    return;
+  }
+  if (error instanceof InvalidConversationError) {
+    res.status(400).json({ error: "Invalid conversation request" });
+    return;
+  }
+  if (error instanceof LastGroupAdminError) {
+    res.status(409).json({ error: "A group must have at least one active administrator" });
+    return;
+  }
+  next(error);
+}
+
+export function conversationsRouter(service: ConversationsService, authService: AuthService) {
   const router = Router();
-  const messageLimiter = rateLimit({ windowMs: 60_000, limit: 60 });
   router.use(authenticate(authService));
 
-  router.get('/', async (req, res) => {
-    const userId = req.auth!.userId;
-    const rows = await db.conversation.findMany({
-      where: { participants: { some: { userId } } },
-      include: {
-        participants: { include: { user: { select: { id: true, username: true } } } },
-        messages: { orderBy: { createdAt: 'desc' }, take: 1 },
-      },
-      orderBy: { updatedAt: 'desc' },
-      take: 100,
-    });
-    const results = await Promise.all(rows.map(async (conversation) => {
-      const ownParticipant = conversation.participants.find((participant) => participant.userId === userId)!;
-      const other = conversation.participants.find((participant) => participant.userId !== userId);
-      const unread = await db.message.count({ where: { conversationId: conversation.id, senderId: { not: userId }, createdAt: { gt: ownParticipant.lastReadAt } } });
-      const last = conversation.messages[0];
-      return {
-        id: conversation.id,
-        name: other?.user.username ?? 'Conversation',
-        username: other?.user.username ?? '',
-        userId: other?.user.id ?? '',
-        preview: last?.content ?? '',
-        lastMessageAt: last?.createdAt ?? conversation.updatedAt,
-        unread,
-      };
-    }));
-    res.json(results);
-  });
-
-  router.post('/', requireSameOrigin, async (req, res, next) => {
-    const parsed = createSchema.safeParse(req.body);
-    if (!parsed.success || parsed.data.userId === req.auth!.userId) {
-      res.status(400).json({ error: 'Choose another registered user' });
-      return;
-    }
-    const userId = req.auth!.userId;
-    const otherId = parsed.data.userId;
-    const user = await db.user.findFirst({ where: { id: otherId, accountStatus: 'ACTIVE' }, select: { id: true } });
-    if (!user) {
-      res.status(404).json({ error: 'User not found' });
-      return;
-    }
-    const directKey = [userId, otherId].sort().join(':');
+  router.get("/", async (req, res, next) => {
     try {
-      const conversation = await db.$transaction(async (tx) => {
-        const existing = await tx.conversation.findUnique({ where: { directKey }, select: { id: true } });
-        if (existing) return existing;
-        return tx.conversation.create({
-          data: {
-            directKey,
-            participants: { create: [{ userId }, { userId: otherId }] },
-          },
-          select: { id: true },
-        });
-      });
-      res.status(200).json(conversation);
+      res.status(200).json({ conversations: await service.listForUser(req.auth!.userId) });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const existing = await db.conversation.findUnique({ where: { directKey }, select: { id: true } });
-        if (existing) { res.status(200).json(existing); return; }
-      }
       next(error);
     }
   });
 
-  router.get('/:conversationId/messages', async (req, res) => {
-    const conversationId = String(req.params.conversationId);
-    const userId = req.auth!.userId;
-    const participant = await db.conversationParticipant.findUnique({ where: { conversationId_userId: { conversationId, userId } } });
-    if (!participant) { res.sendStatus(404); return; }
-    const messages = await db.message.findMany({
-      where: { conversationId },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-      include: { sender: { select: { username: true } } },
-    });
-    await db.conversationParticipant.update({ where: { conversationId_userId: { conversationId, userId } }, data: { lastReadAt: new Date() } });
-    res.json(messages.reverse().map((message) => ({
-      id: message.id,
-      sender: message.sender.username,
-      content: message.content,
-      sentAt: message.createdAt,
-      own: message.senderId === userId,
-      status: message.senderId === userId ? 'sent' : undefined,
-    })));
+  router.post("/direct", requireSameOrigin, async (req, res, next) => {
+    const body = createDirectConversationSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid direct conversation request" });
+      return;
+    }
+    try {
+      const conversation = await service.createDirect(req.auth!.userId, body.data.userId);
+      res.status(200).json({ conversation });
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
   });
 
-  router.post('/:conversationId/messages', requireSameOrigin, messageLimiter, async (req, res) => {
-    const parsed = messageSchema.safeParse(req.body);
-    if (!parsed.success) { res.status(400).json({ error: 'Message must be 1 to 2000 characters' }); return; }
-    const conversationId = String(req.params.conversationId);
-    const userId = req.auth!.userId;
-    const participant = await db.conversationParticipant.findUnique({ where: { conversationId_userId: { conversationId, userId } }, select: { userId: true } });
-    if (!participant) { res.sendStatus(404); return; }
-    const message = await db.$transaction(async (tx) => {
-      const created = await tx.message.create({
-        data: { conversationId, senderId: userId, content: parsed.data.content },
-        include: { sender: { select: { username: true } } },
-      });
-      await tx.conversation.update({ where: { id: conversationId }, data: { updatedAt: created.createdAt } });
-      await tx.conversationParticipant.update({ where: { conversationId_userId: { conversationId, userId } }, data: { lastReadAt: created.createdAt } });
-      return created;
-    });
-    res.status(201).json({ id: message.id, sender: message.sender.username, content: message.content, sentAt: message.createdAt, own: true, status: 'sent' });
+  router.post("/groups", requireSameOrigin, async (req, res, next) => {
+    const body = createGroupSchema.safeParse(req.body);
+    if (!body.success) {
+      res.status(400).json({ error: "Invalid group details" });
+      return;
+    }
+    try {
+      const conversation = await service.createGroup(
+        req.auth!.userId,
+        body.data.name,
+        body.data.memberIds,
+      );
+      res.status(201).json({ conversation });
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
+  });
+
+  router.get("/:conversationId", async (req, res, next) => {
+    const conversationId = conversationIdSchema.safeParse(req.params.conversationId);
+    if (!conversationId.success) {
+      res.status(400).json({ error: "Invalid conversation" });
+      return;
+    }
+    try {
+      const conversation = await service.getConversationDetails(
+        req.auth!.userId,
+        conversationId.data,
+      );
+      if (!conversation) {
+        res.status(404).json({ error: "Conversation not found" });
+        return;
+      }
+      res.status(200).json({ conversation });
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
+  });
+
+  router.get("/:conversationId/messages", async (req, res, next) => {
+    const conversationId = conversationIdSchema.safeParse(req.params.conversationId);
+    const query = historyQuerySchema.safeParse(req.query);
+    if (!conversationId.success || !query.success) {
+      res.status(400).json({ error: "Invalid message history request" });
+      return;
+    }
+    try {
+      res.status(200).json(await service.getMessages(
+        req.auth!.userId,
+        conversationId.data,
+        query.data.before,
+        query.data.limit,
+      ));
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
+  });
+
+  router.post("/groups/:conversationId/members", requireSameOrigin, async (req, res, next) => {
+    const conversationId = conversationIdSchema.safeParse(req.params.conversationId);
+    const body = addGroupMemberSchema.safeParse(req.body);
+    if (!conversationId.success || !body.success) {
+      res.status(400).json({ error: "Invalid group membership request" });
+      return;
+    }
+    try {
+      await service.addGroupMember(req.auth!.userId, conversationId.data, body.data.userId);
+      res.sendStatus(204);
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
+  });
+
+  router.delete("/groups/:conversationId/members/:userId", requireSameOrigin, async (req, res, next) => {
+    const conversationId = conversationIdSchema.safeParse(req.params.conversationId);
+    const userId = z.string().cuid().safeParse(req.params.userId);
+    if (!conversationId.success || !userId.success) {
+      res.status(400).json({ error: "Invalid group membership request" });
+      return;
+    }
+    try {
+      await service.removeGroupMember(req.auth!.userId, conversationId.data, userId.data);
+      res.sendStatus(204);
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
+  });
+
+  router.patch("/groups/:conversationId/members/:userId/role", requireSameOrigin, async (req, res, next) => {
+    const conversationId = conversationIdSchema.safeParse(req.params.conversationId);
+    const userId = z.string().cuid().safeParse(req.params.userId);
+    const body = setGroupMemberRoleSchema.safeParse(req.body);
+    if (!conversationId.success || !userId.success || !body.success) {
+      res.status(400).json({ error: "Invalid group role request" });
+      return;
+    }
+    try {
+      await service.setGroupMemberRole(req.auth!.userId, conversationId.data, userId.data, body.data.role);
+      res.sendStatus(204);
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
+  });
+
+  router.delete("/groups/:conversationId/membership", requireSameOrigin, async (req, res, next) => {
+    const conversationId = conversationIdSchema.safeParse(req.params.conversationId);
+    if (!conversationId.success) {
+      res.status(400).json({ error: "Invalid group membership request" });
+      return;
+    }
+    try {
+      await service.leaveGroup(req.auth!.userId, conversationId.data);
+      res.sendStatus(204);
+    } catch (error) {
+      sendConversationError(error, res, next);
+    }
   });
 
   return router;

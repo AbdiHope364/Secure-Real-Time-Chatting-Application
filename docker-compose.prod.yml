@@ -15,6 +15,19 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migrate
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [backend]
+    restart: "no"
+
   api:
     build:
       context: .
@@ -27,9 +40,15 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
       APP_ORIGIN: https://${DOMAIN}
+      TRUST_PROXY: "1"
+      SESSION_COOKIE_NAME: securechat_session
+      GMAIL_SMTP_USER: ${GMAIL_SMTP_USER}
+      GMAIL_SMTP_APP_PASSWORD: ${GMAIL_SMTP_APP_PASSWORD}
+      GMAIL_FROM_ADDRESS: ${GMAIL_FROM_ADDRESS}
+      PASSWORD_RESET_URL: https://${DOMAIN}/reset-password
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks: [backend, frontend]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
