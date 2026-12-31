@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   CheckCheck,
@@ -16,14 +16,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { getMessages, type ChatMessage } from '../../../../lib/api';
-
-const conversationDetails: Record<string, { name: string; initials: string; group: boolean; avatar: string }> = {
-  maya: { name: 'Maya Chen', initials: 'MC', group: false, avatar: '' },
-  'security-team': { name: 'Security team', initials: 'ST', group: true, avatar: 'group-avatar' },
-  leo: { name: 'Leo Martin', initials: 'LM', group: false, avatar: 'avatar-lilac' },
-  sara: { name: 'Sara Kim', initials: 'SK', group: false, avatar: 'avatar-gold' },
-};
+import { useAuthSession } from '../../../../components/auth-session-provider';
+import { SOCKET_EVENTS, useRealtime } from '../../../../components/realtime-provider';
+import {
+  getConversationDetails,
+  getMessages,
+  type ChatMessage,
+  type ConversationDetails,
+} from '../../../../lib/api';
 
 function MessageSkeleton() {
   return (
@@ -35,10 +35,15 @@ function MessageSkeleton() {
   );
 }
 
+type PendingMessage = { clientMessageId: string; content: string };
+
 export default function ConversationPage() {
   const params = useParams<{ conversationId: string }>();
+  const router = useRouter();
+  const { session } = useAuthSession();
+  const { socket, connected } = useRealtime();
   const conversationId = params.conversationId;
-  const details = conversationDetails[conversationId] ?? conversationDetails.maya;
+  const [details, setDetails] = useState<ConversationDetails | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
@@ -48,24 +53,154 @@ export default function ConversationPage() {
   const [reportOpen, setReportOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [reportReason, setReportReason] = useState('');
+  const [presence, setPresence] = useState<boolean | null>(null);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
+  const typingTimer = useRef<number | undefined>(undefined);
+  const pendingMessages = useRef<PendingMessage[]>([]);
+
+  const submitPendingMessage = useCallback((pending: PendingMessage) => {
+    if (!socket?.connected) return;
+    socket.emit(SOCKET_EVENTS.MESSAGE_SEND, {
+      conversationId,
+      clientMessageId: pending.clientMessageId,
+      content: pending.content,
+    }, (response) => {
+      if (response.ok === false) {
+        setError(response.error);
+        return;
+      }
+      pendingMessages.current = pendingMessages.current.filter(
+        (item) => item.clientMessageId !== pending.clientMessageId,
+      );
+      setMessages((current) => current.some((message) => message.id === response.data.message.id)
+        ? current
+        : [...current, response.data.message]);
+      setDraft((current) => current.trim() === pending.content ? '' : current);
+    });
+  }, [conversationId, socket]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
-    getMessages(conversationId)
-      .then((items) => {
-        if (active) setMessages(items);
+    Promise.all([getMessages(conversationId), getConversationDetails(conversationId)])
+      .then(([items, conversation]) => {
+        if (active) {
+          setMessages(items);
+          setDetails(conversation);
+          setPresence(null);
+          setTypingUsers([]);
+        }
       })
       .catch(() => {
-        if (active) setError('We couldn’t load this conversation.');
+        if (active) setError('We couldn’t load this conversation or you no longer have access.');
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
   }, [conversationId, reloadKey]);
+
+  useEffect(() => {
+    if (!socket) return;
+    let active = true;
+
+    const acknowledgeVisibleMessages = (items: ChatMessage[]) => {
+      for (const message of items) {
+        if (!message.own) {
+          socket.emit(SOCKET_EVENTS.MESSAGE_DELIVERED, { messageId: message.id });
+          socket.emit(SOCKET_EVENTS.MESSAGE_READ, { messageId: message.id });
+        }
+      }
+    };
+    const synchronize = () => {
+      socket.emit(SOCKET_EVENTS.CONVERSATION_JOIN, { conversationId }, (response) => {
+        if (active && response.ok === false) setError(response.error);
+      });
+      for (const pending of pendingMessages.current) submitPendingMessage(pending);
+      void getMessages(conversationId).then((items) => {
+        if (!active) return;
+        setMessages(items);
+        acknowledgeVisibleMessages(items);
+        setError('');
+      }).catch(() => {
+        if (active) setError('Could not refresh messages after reconnecting.');
+      });
+    };
+    const onNewMessage = (message: ChatMessage & { conversationId: string }) => {
+      if (message.conversationId !== conversationId) return;
+      setMessages((current) => current.some((item) => item.id === message.id)
+        ? current
+        : [...current, message]);
+      if (!message.own) {
+        socket.emit(SOCKET_EVENTS.MESSAGE_DELIVERED, { messageId: message.id });
+        socket.emit(SOCKET_EVENTS.MESSAGE_READ, { messageId: message.id });
+      }
+    };
+    const onDelivered = (receipt: { messageId: string; conversationId: string }) => {
+      if (receipt.conversationId !== conversationId) return;
+      setMessages((current) => current.map((message) =>
+        message.id === receipt.messageId && message.own
+          ? { ...message, status: message.status === 'read' ? 'read' : 'delivered' }
+          : message,
+      ));
+    };
+    const onRead = (receipt: { messageId: string; conversationId: string }) => {
+      if (receipt.conversationId !== conversationId) return;
+      setMessages((current) => current.map((message) =>
+        message.id === receipt.messageId && message.own ? { ...message, status: 'read' } : message,
+      ));
+    };
+    const onTypingStart = (event: { conversationId: string; userId: string }) => {
+      if (event.conversationId === conversationId && event.userId !== session?.userId) {
+        setTypingUsers((current) => current.includes(event.userId) ? current : [...current, event.userId]);
+      }
+    };
+    const onTypingStop = (event: { conversationId: string; userId: string }) => {
+      if (event.conversationId === conversationId) {
+        setTypingUsers((current) => current.filter((userId) => userId !== event.userId));
+      }
+    };
+    const onPresence = (event: { userId: string; online?: boolean }) => {
+      const peer = details?.members.find((member) => member.userId === event.userId && member.userId !== session?.userId);
+      if (peer && event.online !== undefined) setPresence(event.online);
+    };
+    const onConversationUpdated = (event: { conversationId: string; removed: boolean }) => {
+      if (event.conversationId !== conversationId) return;
+      if (event.removed) {
+        router.replace('/chats');
+        return;
+      }
+      setReloadKey((value) => value + 1);
+    };
+    const onSocketError = (event: { error: string }) => setError(event.error);
+
+    socket.on('connect', synchronize);
+    socket.on(SOCKET_EVENTS.MESSAGE_NEW, onNewMessage);
+    socket.on(SOCKET_EVENTS.MESSAGE_DELIVERED, onDelivered);
+    socket.on(SOCKET_EVENTS.MESSAGE_READ, onRead);
+    socket.on(SOCKET_EVENTS.TYPING_START, onTypingStart);
+    socket.on(SOCKET_EVENTS.TYPING_STOP, onTypingStop);
+    socket.on(SOCKET_EVENTS.PRESENCE_UPDATE, onPresence);
+    socket.on(SOCKET_EVENTS.CONVERSATION_UPDATED, onConversationUpdated);
+    socket.on(SOCKET_EVENTS.ERROR, onSocketError);
+    if (socket.connected) synchronize();
+
+    return () => {
+      active = false;
+      socket.off('connect', synchronize);
+      socket.off(SOCKET_EVENTS.MESSAGE_NEW, onNewMessage);
+      socket.off(SOCKET_EVENTS.MESSAGE_DELIVERED, onDelivered);
+      socket.off(SOCKET_EVENTS.MESSAGE_READ, onRead);
+      socket.off(SOCKET_EVENTS.TYPING_START, onTypingStart);
+      socket.off(SOCKET_EVENTS.TYPING_STOP, onTypingStop);
+      socket.off(SOCKET_EVENTS.PRESENCE_UPDATE, onPresence);
+      socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, onConversationUpdated);
+      socket.off(SOCKET_EVENTS.ERROR, onSocketError);
+      socket.emit(SOCKET_EVENTS.CONVERSATION_LEAVE, { conversationId });
+    };
+  }, [conversationId, details?.members, router, session?.userId, socket, submitPendingMessage]);
 
   useEffect(() => {
     if (!loading && !error) endRef.current?.scrollIntoView({ block: 'end' });
@@ -81,18 +216,28 @@ export default function ConversationPage() {
     event?.preventDefault();
     const content = draft.trim();
     if (!content || blocked || content.length > 2000) return;
-    setMessages((current) => [
-      ...current,
-      {
-        id: `local-${Date.now()}`,
-        sender: 'You',
-        content,
-        sentAt: new Date().toISOString(),
-        own: true,
-        status: 'sent',
-      },
-    ]);
-    setDraft('');
+    if (!socket || !connected) {
+      setError('You’re offline. Your message has not been sent.');
+      return;
+    }
+    setError('');
+    const pending = pendingMessages.current.find((item) => item.content === content)
+      ?? { clientMessageId: crypto.randomUUID(), content };
+    if (!pendingMessages.current.some((item) => item.clientMessageId === pending.clientMessageId)) {
+      pendingMessages.current.push(pending);
+    }
+    submitPendingMessage(pending);
+    socket.emit(SOCKET_EVENTS.TYPING_STOP, { conversationId });
+  }
+
+  function updateDraft(value: string) {
+    setDraft(value);
+    if (!socket || !connected) return;
+    socket.emit(SOCKET_EVENTS.TYPING_START, { conversationId });
+    if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current);
+    typingTimer.current = window.setTimeout(() => {
+      socket.emit(SOCKET_EVENTS.TYPING_STOP, { conversationId });
+    }, 2_000);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -100,6 +245,10 @@ export default function ConversationPage() {
       event.preventDefault();
       sendMessage();
     }
+
+    useEffect(() => () => {
+      if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current);
+    }, []);
   }
 
   function submitReport(event: FormEvent<HTMLFormElement>) {
@@ -120,30 +269,38 @@ export default function ConversationPage() {
     return date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
   }
 
-  const avatarClass = `avatar ${details.avatar}`.trim();
+  const isGroup = details?.type === 'GROUP';
+  const conversationName = isGroup ? details?.name ?? 'Group' : details?.members
+    .find((member) => member.userId !== session?.userId)?.user.username ?? 'Conversation';
+  const initials = conversationName.slice(0, 2).toUpperCase();
+  const typingNames = typingUsers.map((userId) =>
+    details?.members.find((member) => member.userId === userId)?.user.username ?? 'Someone',
+  );
 
   return (
     <>
-      <main className="chat-view" aria-label={`Conversation with ${details.name}`}>
+      <main className="chat-view" aria-label={`Conversation with ${conversationName}`}>
         <header className="chat-header">
           <div className="chat-header-person">
             <Link className="icon-button chat-back" href="/chats" aria-label="Back to conversations"><ArrowLeft /></Link>
-            <span className={avatarClass} aria-hidden="true">{details.initials}</span>
+            <span className={`avatar ${isGroup ? 'group-avatar' : ''}`} aria-hidden="true">{initials}</span>
             <div className="chat-header-copy">
-              <h1>{details.name}</h1>
-              <p>{details.group ? 'Group conversation · 8 members' : <><span className="status-dot" aria-hidden="true" />Online</>}</p>
+              <h1>{conversationName}</h1>
+              <p>{isGroup
+                ? `Group conversation · ${details?.members.length ?? 0} members`
+                : presence === null ? ' ' : <><span className="status-dot" aria-hidden="true" />{presence ? 'Online' : 'Offline'}</>}</p>
             </div>
           </div>
           <div className="chat-header-actions">
-            <button className="icon-button" type="button" aria-label="Conversation details" title="Conversation details" onClick={() => setToast(details.group ? 'Group details are available in Groups.' : 'Your privacy settings control who can see your activity.')}><Info /></button>
-            {!details.group && <button className="icon-button" type="button" aria-label={blocked ? 'Unblock this person' : 'Block this person'} title={blocked ? 'Unblock' : 'Block'} onClick={() => { setBlocked((current) => !current); setToast(blocked ? 'Unblocked in this preview; this change is not saved.' : 'Blocked in this preview; this change is not saved.'); }}><Shield /></button>}
+            <button className="icon-button" type="button" aria-label="Conversation details" title="Conversation details" onClick={() => setToast(isGroup ? 'Group details are available in Groups.' : 'Your privacy settings control who can see your activity.')}><Info /></button>
+            {!isGroup && <button className="icon-button" type="button" aria-label={blocked ? 'Unblock this person' : 'Block this person'} title={blocked ? 'Unblock' : 'Block'} onClick={() => { setBlocked((current) => !current); setToast(blocked ? 'Unblocked in this preview; this change is not saved.' : 'Blocked in this preview; this change is not saved.'); }}><Shield /></button>}
             <button className="icon-button" type="button" aria-label="Report this conversation" title="Report conversation" onClick={() => setReportOpen(true)}><Flag /></button>
           </div>
         </header>
 
-        {error && (
+        {(!connected || error) && (
           <div className="reconnecting-banner" role="alert">
-            <LoaderCircle aria-hidden="true" /> Reconnecting… {error}
+            <LoaderCircle aria-hidden="true" /> {connected ? error : 'Reconnecting…'}
             <button className="text-button" type="button" onClick={() => setReloadKey((value) => value + 1)}>Retry</button>
           </div>
         )}
@@ -166,9 +323,9 @@ export default function ConversationPage() {
                 <div key={message.id}>
                   {startsNewDay && <div className="day-separator"><span>{getDayLabel(message.sentAt)}</span></div>}
                   <div className={message.own ? 'message-row own' : 'message-row'}>
-                    {!message.own && details.group && <span className="avatar avatar-blue" aria-hidden="true">{message.sender.slice(0, 1)}</span>}
+                    {!message.own && isGroup && <span className="avatar avatar-blue" aria-hidden="true">{message.sender.slice(0, 1)}</span>}
                     <article className={message.own ? 'message own' : 'message'}>
-                      {!message.own && details.group && <p className="message-sender">{message.sender}</p>}
+                      {!message.own && isGroup && <p className="message-sender">{message.sender}</p>}
                       <p className="message-body">{message.content}</p>
                       <p className="message-meta">
                         <time dateTime={message.sentAt}>{time}</time>
@@ -186,10 +343,10 @@ export default function ConversationPage() {
                 </div>
               );
             })}
-            {!details.group && !blocked && (
-              <div className="typing-indicator" aria-label={`${details.name.split(' ')[0]} is typing`}>
+            {typingNames.length > 0 && !blocked && (
+              <div className="typing-indicator" aria-label={`${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing`}>
                 <span className="typing-dots" aria-hidden="true"><span /><span /><span /></span>
-                {details.name.split(' ')[0]} is typing…
+                {typingNames.join(', ')} {typingNames.length === 1 ? 'is' : 'are'} typing…
               </div>
             )}
             <div ref={endRef} />
@@ -208,7 +365,7 @@ export default function ConversationPage() {
                 maxLength={2000}
                 rows={1}
                 placeholder="Write a message…"
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => updateDraft(event.target.value)}
                 onKeyDown={handleKeyDown}
               />
               <div className="composer-actions">
