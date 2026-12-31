@@ -44,7 +44,13 @@ The existing user, privacy, avatar, and search routers are mounted by `createApp
 
 The current project has no block/contact module. The router receives a temporary empty blocked-ID source, so block enforcement and contact-based visibility need integration when those modules are implemented; they must not be inferred from client input.
 
-Future Socket.IO handshake authentication must call the same `AuthService.validateSession` logic on the cookie token and must re-check resource membership for every sensitive event. On session revocation, a future socket registry must disconnect sockets associated with that session.
+Socket.IO uses the same `AuthService.validateSession` logic for the configured
+session-cookie token at handshake and validates the configured `APP_ORIGIN`.
+Sensitive incoming events revalidate the session by ID; conversation room
+joins and message/receipt/typing events check current membership. Session
+revocation disconnects associated sockets, and each socket is disconnected at
+session expiry. See the [realtime chat contract](./realtime-chat.md) for event
+payloads, conversation APIs, and reconnect behavior.
 
 ## Reset delivery
 
