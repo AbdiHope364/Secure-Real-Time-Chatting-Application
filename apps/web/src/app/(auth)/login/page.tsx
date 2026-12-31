@@ -60,7 +60,13 @@ export default function LoginPage() {
       if (response.status === 200) {
         const session = await refreshSession();
         if (session) {
-          router.replace('/profile');
+          if (session.role === 'ADMIN') {
+            router.replace('/admin');
+          } else if (session.role === 'MODERATOR') {
+            router.replace('/moderation');
+          } else {
+            router.replace('/profile');
+          }
           return;
         }
         setMessage('We could not verify your session. Please try again.');

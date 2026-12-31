@@ -22,8 +22,36 @@ enum Audience {
 
 enum AccountStatus {
   ACTIVE
+  SUSPENDED
   PENDING_DELETION
   FINALIZING
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum ReportTargetType {
+  USER
+  CONVERSATION
+  MESSAGE
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum ReportCategory {
+  HARASSMENT
+  SPAM
+  INAPPROPRIATE_CONTENT
+  IMPERSONATION
+  OTHER
 }
 
 enum ConversationType {
@@ -56,7 +84,10 @@ model User {
   email                         String
   emailNormalized               String        @unique
   passwordHash                  String
+  role                          UserRole      @default(USER)
   accountStatus                 AccountStatus @default(ACTIVE)
+  suspendedAt                   DateTime?
+  suspendedReason               String?       @db.VarChar(240)
   deletionRequestedAt           DateTime?
   deletionDueAt                 DateTime?
   deletionFinalizationStartedAt DateTime?
@@ -71,8 +102,13 @@ model User {
   conversationMemberships ConversationMember[]
   sentMessages            Message[]
   createdConversations    Conversation[]       @relation("ConversationCreator")
+  reportsSubmitted        Report[]             @relation("ReportsSubmitted")
+  reportsAgainst          Report[]             @relation("ReportsAgainstUser")
+  reportsReviewed         Report[]             @relation("ReportsReviewed")
+  auditLogs               AdminAuditLog[]      @relation("AuditActor")
 
   @@index([accountStatus, deletionDueAt])
+  @@index([role, accountStatus])
 }
 
 model Conversation {
@@ -87,6 +123,7 @@ model Conversation {
   createdBy User?                @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: SetNull)
   members   ConversationMember[]
   messages  Message[]
+  reports   Report[]             @relation("ReportsAgainstConversation")
 
   @@index([type, updatedAt])
 }
@@ -117,6 +154,7 @@ model Message {
   conversation Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender       User?            @relation(fields: [senderId], references: [id], onDelete: SetNull)
   receipts     MessageReceipt[]
+  reports      Report[]         @relation("ReportsAgainstMessage")
 
   @@unique([id, conversationId])
   @@unique([senderId, clientMessageId])
@@ -176,4 +214,60 @@ model PasswordResetToken {
 
   @@index([userId, consumedAt, expiresAt])
   @@index([expiresAt])
+}
+
+model Report {
+  id                   String           @id @default(cuid())
+  reporterId           String?
+  targetType           ReportTargetType
+  targetUserId         String?
+  targetConversationId String?
+  targetMessageId      String?
+  category             ReportCategory
+  details              String?          @db.VarChar(500)
+  status               ReportStatus     @default(OPEN)
+  resolutionNote       String?          @db.VarChar(500)
+  reviewedById         String?
+  reviewedAt           DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  reporter           User?         @relation("ReportsSubmitted", fields: [reporterId], references: [id], onDelete: SetNull)
+  targetUser         User?         @relation("ReportsAgainstUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetConversation Conversation? @relation("ReportsAgainstConversation", fields: [targetConversationId], references: [id], onDelete: SetNull)
+  targetMessage      Message?      @relation("ReportsAgainstMessage", fields: [targetMessageId], references: [id], onDelete: SetNull)
+  reviewedBy         User?         @relation("ReportsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetUserId])
+  @@index([targetConversationId])
+  @@index([reporterId])
+}
+
+model AdminAuditLog {
+  id            String   @id @default(cuid())
+  actorId       String?
+  actorUsername String
+  action        String
+  targetType    String
+  targetId      String?
+  summary       String   @db.VarChar(300)
+  metadata      Json?
+  createdAt     DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model PlatformSetting {
+  id                  String   @id @default("default")
+  registrationEnabled Boolean  @default(true)
+  maintenanceMode     Boolean  @default(false)
+  maintenanceMessage  String?  @db.VarChar(240)
+  maxGroupMembers     Int      @default(50)
+  updatedById         String?
+  updatedAt           DateTime @updatedAt
 }

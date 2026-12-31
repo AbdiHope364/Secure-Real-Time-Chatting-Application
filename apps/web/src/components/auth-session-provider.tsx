@@ -4,10 +4,13 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import { usePathname } from 'next/navigation';
 import { apiFetch } from '../lib/api';
 
+export type UserRole = 'USER' | 'MODERATOR' | 'ADMIN';
+
 export type Session = {
   sessionId: string;
   userId: string;
   username: string;
+  role?: UserRole;
   expiresAt: string;
 };
 

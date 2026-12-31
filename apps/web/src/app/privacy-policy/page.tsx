@@ -4,11 +4,15 @@ import { ArrowLeft, Shield, ShieldCheck } from 'lucide-react';
 const sections = [
   {
     title: 'What we collect and why',
-    text: 'Your full name, username and email identify your account. Your password is stored as a secure hash, never as readable text. Your bio and profile picture are optional. Messages and group membership are used to deliver conversations. Session and security records help protect your account.',
+    text: 'Your full name, username and email identify your account. Your password is stored as a secure hash, never as readable text. Your bio and profile picture are optional. Messages and group membership are used to deliver conversations. Session, report and audit records help protect your account and enforce platform rules.',
   },
   {
     title: 'Who can see your information',
-    text: 'Other users are not shown your email address. Your privacy settings control who can see your profile, online status and last-seen information. People can find you using your exact username. Authorized moderators may review reports you submit.',
+    text: 'Other users are not shown your email address. Your privacy settings control who can see your profile, online status and last-seen information. People can find you using your exact username. Moderators and administrators cannot browse private conversations, participant lists or surrounding messages.',
+  },
+  {
+    title: 'What moderators and administrators can see and do',
+    text: 'When a conversation member submits a report, authorized moderators and administrators can view only that single reported message, the report category and details, and basic account status needed to handle the report—never surrounding messages or full conversations. Every view of reported content and every moderation decision is written to an audit log without copying message text into the log. Administrators can inspect account metadata (such as username, email, role, account status, active sessions and privacy settings), change roles, revoke active sessions, remove profile pictures, suspend or unsuspend accounts, cancel pending deletions, permanently delete accounts and manage platform settings.',
   },
   {
     title: 'How messages travel',
@@ -16,11 +20,11 @@ const sections = [
   },
   {
     title: 'Keeping and deleting data',
-    text: 'You may request account deletion after confirming your current password. Your account is deactivated immediately and you can cancel within 14 days by confirming your email and password; cancellation does not restore earlier sessions. After the waiting period, the deletion process removes personal account records and avatars, releases your email address, and reserves your username for 90 days. Message anonymization, report retention and audit-record retention will be described when those features are implemented.',
+    text: 'You may request account deletion after confirming your current password. Your account is deactivated immediately and you can cancel within 14 days by confirming your email and password; cancellation does not restore earlier sessions. After the waiting period, or when an administrator permanently deletes an account, personal account records, sessions, reset tokens and avatars are removed and the username is reserved for 90 days. Audit logs record administrative and moderation actions without storing private message text.',
   },
   {
     title: 'Your choices',
-    text: 'You can edit your profile, remove your picture, change privacy settings, manage active sessions and request account deletion. Blocking, new-group creation and message reporting are design previews and are not yet connected to server-side features.',
+    text: 'You can edit your profile, remove your picture, change privacy settings, manage active sessions, create groups, submit reports on users or messages, and request account deletion. User blocking controls remain a design preview and are not yet connected to server-side enforcement.',
   },
   {
     title: 'Contact and updates',
@@ -41,7 +45,7 @@ export default function PrivacyPolicyPage() {
 
       <aside className="encryption-notice" aria-label="Important encryption information">
         <ShieldCheck aria-hidden="true" />
-        <p><strong>Messages are protected with HTTPS in transit. SecureChat does not use end-to-end encryption.</strong><br />This means messages are protected while traveling, but can be accessed by the service.</p>
+        <p><strong>Messages are protected with HTTPS in transit. SecureChat does not use end-to-end encryption.</strong><br />Messages are protected while traveling and stored on the server, though moderators and administrators cannot browse private conversations and can only view a single reported message when a participant submits a report.</p>
       </aside>
 
       <div className="policy-content">

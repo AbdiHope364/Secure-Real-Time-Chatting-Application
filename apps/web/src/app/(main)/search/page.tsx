@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Flag, Search, ShieldCheck, UserRoundSearch, X } from 'lucide-react';
 import { apiFetch, createDirectConversation } from '../../../lib/api';
+import { submitReport, type ReportCategory } from '../../../lib/admin-api';
 
 type FoundUser = { id: string; username: string; fullName?: string };
 
@@ -16,6 +17,9 @@ export default function SearchPage() {
   const [error, setError] = useState('');
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [reportUser, setReportUser] = useState<FoundUser | null>(null);
+  const [reportCategory, setReportCategory] = useState<ReportCategory>('HARASSMENT');
+  const [reportDetails, setReportDetails] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
   const [toast, setToast] = useState('');
   const [startingConversation, setStartingConversation] = useState('');
 
@@ -58,6 +62,29 @@ export default function SearchPage() {
     }
   }
 
+  async function submitUserReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reportUser || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      await submitReport({
+        targetType: 'USER',
+        targetUserId: reportUser.id,
+        category: reportCategory,
+        details: reportDetails.trim() || undefined,
+      });
+      setReportUser(null);
+      setReportDetails('');
+      setToast(`Report submitted for @${reportUser.username}.`);
+      window.setTimeout(() => setToast(''), 2800);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not submit report.');
+      window.setTimeout(() => setToast(''), 2800);
+    } finally {
+      setSubmittingReport(false);
+    }
+  }
+
   function toggleBlock(username: string) {
     const alreadyBlocked = blockedUsers.includes(username);
     setBlockedUsers((current) => alreadyBlocked ? current.filter((name) => name !== username) : [...current, username]);
@@ -71,7 +98,7 @@ export default function SearchPage() {
         <header className="page-heading">
           <div>          <h1>Find people</h1><p>Search by name or username. We’ll never reveal someone’s email.</p></div>
         </header>
-        <div className="inline-alert preview-alert"><ShieldCheck aria-hidden="true" /><span>You can start a private conversation with anyone who appears in your search results. Blocking and reporting are previews.</span></div>
+        <div className="inline-alert preview-alert"><ShieldCheck aria-hidden="true" /><span>You can start a private conversation or submit a live moderation report. Blocking remains a local preview.</span></div>
         <form className="search-form" onSubmit={search}>
           <label className="conversation-search">
             <Search aria-hidden="true" />
@@ -100,7 +127,14 @@ export default function SearchPage() {
             <ul className="user-result-list">
               {users.map((user, index) => {
                 const isBlocked = blockedUsers.includes(user.username);
-                return (
+                function toggleBlock(username: string) {
+    const alreadyBlocked = blockedUsers.includes(username);
+    setBlockedUsers((current) => alreadyBlocked ? current.filter((name) => name !== username) : [...current, username]);
+    setToast(alreadyBlocked ? `@${username} unblocked in this preview.` : `@${username} blocked in this preview.`);
+    window.setTimeout(() => setToast(''), 2600);
+  }
+
+  return (
                   <li className="user-result" key={user.id}>
                     <span className={`avatar ${index % 2 ? 'avatar-lilac' : ''}`} aria-hidden="true">{(user.fullName || user.username).slice(0, 1).toUpperCase()}</span>
                     <div className="user-result-main"><strong>{user.fullName || user.username}</strong><span>@{user.username}</span></div>
@@ -120,11 +154,41 @@ export default function SearchPage() {
       {reportUser && (
         <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setReportUser(null); }}>
           <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="report-user-title">
-            <div className="dialog-header"><div><h2 id="report-user-title">Report @{reportUser.username}</h2><p>Our moderation team reviews every report.</p></div><button className="icon-button" aria-label="Close dialog" onClick={() => setReportUser(null)}><X aria-hidden="true" /></button></div>
-            <label className="field">Reason<select className="form-select"><option>Harassment or bullying</option><option>Spam</option><option>Inappropriate profile</option><option>Something else</option></select></label>
-            <label className="field">Additional details (optional)<textarea maxLength={500} placeholder="Tell us a little more." /></label>
-            <p className="preview-disclaimer">Reporting is not connected to the moderation service yet.</p>
-            <div className="dialog-actions"><button className="button-secondary" onClick={() => setReportUser(null)}>Cancel</button><button className="button-primary" onClick={() => { setReportUser(null); setToast('Report preview submitted. No live report was sent.'); window.setTimeout(() => setToast(''), 2600); }}>Submit report</button></div>
+            <div className="dialog-header">
+              <div><h2 id="report-user-title">Report @{reportUser.username}</h2><p>Our moderation team reviews every report.</p></div>
+              <button className="icon-button" type="button" aria-label="Close dialog" onClick={() => setReportUser(null)}><X aria-hidden="true" /></button>
+            </div>
+            <form onSubmit={(event) => void submitUserReport(event)}>
+              <label className="field">
+                Reason
+                <select
+                  className="form-select"
+                  value={reportCategory}
+                  onChange={(event) => setReportCategory(event.target.value as ReportCategory)}
+                >
+                  <option value="HARASSMENT">Harassment or bullying</option>
+                  <option value="SPAM">Spam</option>
+                  <option value="INAPPROPRIATE_CONTENT">Inappropriate profile</option>
+                  <option value="IMPERSONATION">Impersonation</option>
+                  <option value="OTHER">Something else</option>
+                </select>
+              </label>
+              <label className="field">
+                Additional details (optional)
+                <textarea
+                  maxLength={500}
+                  value={reportDetails}
+                  onChange={(event) => setReportDetails(event.target.value)}
+                  placeholder="Tell us a little more."
+                />
+              </label>
+              <div className="dialog-actions">
+                <button className="button-secondary" type="button" onClick={() => setReportUser(null)}>Cancel</button>
+                <button className="button-primary" type="submit" disabled={submittingReport}>
+                  {submittingReport ? 'Submitting…' : 'Submit report'}
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}

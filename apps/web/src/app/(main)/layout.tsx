@@ -7,7 +7,7 @@ import {
   Archive,
   Bell,
   CircleHelp,
-  LogOut,
+  Flag,
   MessageCircle,
   Moon,
   Plus,
@@ -15,32 +15,15 @@ import {
   Settings,
   Shield,
   Sun,
+  UserRound,
   UsersRound,
 } from 'lucide-react';
-import { useAuthSession } from '../../components/auth-session-provider';
+import { useAuthSession, type UserRole } from '../../components/auth-session-provider';
+import { LogoutButton } from '../../components/logout-button';
 import { useRealtime, SOCKET_EVENTS } from '../../components/realtime-provider';
 import { getConversations, type Conversation } from '../../lib/api';
 
-function LogoutButton() {
-  const router = useRouter();
-  const { logout } = useAuthSession();
-  const [loggingOut, setLoggingOut] = useState(false);
-
-  async function handleLogout() {
-    if (loggingOut) return;
-    setLoggingOut(true);
-    await logout();
-    router.replace('/login');
-  }
-
-  return (
-    <button className="rail-link" type="button" aria-label="Sign out" title="Sign out" onClick={handleLogout} disabled={loggingOut}>
-      <LogOut aria-hidden="true" />
-    </button>
-  );
-}
-
-function MobileNav({ pathname }: { pathname: string }) {
+function MobileNav({ pathname, role }: { pathname: string; role?: UserRole }) {
   return (
     <nav className="mobile-nav" aria-label="Main navigation">
       <Link className={pathname.startsWith('/chats') ? 'active' : ''} href="/chats" aria-label="Chats">
@@ -52,8 +35,13 @@ function MobileNav({ pathname }: { pathname: string }) {
       <Link className={pathname.startsWith('/groups') ? 'active' : ''} href="/groups" aria-label="Groups">
         <UsersRound aria-hidden="true" /><span>Groups</span>
       </Link>
+      {role === 'MODERATOR' && (
+        <Link className={pathname.startsWith('/moderation') ? 'active' : ''} href="/moderation" aria-label="Moderation">
+          <Flag aria-hidden="true" /><span>Moderate</span>
+        </Link>
+      )}
       <Link className={pathname.startsWith('/profile') || pathname.startsWith('/settings') ? 'active' : ''} href="/profile" aria-label="Profile and settings">
-        <Settings aria-hidden="true" /><span>Settings</span>
+        <UserRound aria-hidden="true" /><span>Profile</span>
       </Link>
     </nav>
   );
@@ -70,30 +58,43 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   const [presence, setPresence] = useState<Record<string, boolean>>({});
   const isConversation = pathname.startsWith('/chats/');
   const isChatSection = pathname === '/chats' || isConversation;
+  const isAdminUser = session?.role === 'ADMIN';
 
   useEffect(() => {
     if (!loading && !session) router.replace('/login');
   }, [loading, router, session]);
 
   useEffect(() => {
-    setDarkMode(window.localStorage.getItem('securechat-theme') === 'dark');
+    if (!loading && isAdminUser && !pathname.startsWith('/admin')) {
+      router.replace('/admin');
+    }
+  }, [isAdminUser, loading, pathname, router]);
+
+  useEffect(() => {
+    const syncTheme = () => {
+      setDarkMode(window.localStorage.getItem('securechat-theme') === 'dark');
+    };
+    syncTheme();
+    window.addEventListener('securechat-theme-change', syncTheme);
+    return () => window.removeEventListener('securechat-theme-change', syncTheme);
   }, []);
 
   const loadConversations = useCallback(async () => {
+    if (isAdminUser) return;
     try {
       setConversations(await getConversations());
       setConversationError('');
     } catch {
       setConversationError('Could not load conversations. Refresh the page to try again.');
     }
-  }, []);
+  }, [isAdminUser]);
 
   useEffect(() => {
-    if (session) void loadConversations();
-  }, [loadConversations, session]);
+    if (session && !isAdminUser) void loadConversations();
+  }, [isAdminUser, loadConversations, session]);
 
   useEffect(() => {
-    if (!socket) return;
+    if (!socket || isAdminUser) return;
     const updatePresence = (update: { userId: string; online?: boolean }) => {
       if (update.online !== undefined) {
         setPresence((current) => ({ ...current, [update.userId]: update.online! }));
@@ -106,7 +107,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
       socket.off(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
       socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, updateConversations);
     };
-  }, [loadConversations, socket]);
+  }, [isAdminUser, loadConversations, socket]);
 
   function toggleTheme() {
     setDarkMode((current) => {
@@ -124,6 +125,21 @@ export default function MainLayout({ children }: { children: ReactNode }) {
     );
   }
   if (!session) return null;
+
+  if (isAdminUser) {
+    if (!pathname.startsWith('/admin')) {
+      return (
+        <main className="page-content" role="status" aria-label="Opening control console">
+          <div className="surface-card"><p>Opening control console…</p></div>
+        </main>
+      );
+    }
+    return (
+      <div className={darkMode ? 'admin-workspace theme-dark' : 'admin-workspace'}>
+        {children}
+      </div>
+    );
+  }
 
   const initials = session.username.slice(0, 2).toUpperCase();
   const shellClass = [
@@ -144,6 +160,9 @@ export default function MainLayout({ children }: { children: ReactNode }) {
           <Link className={pathname.startsWith('/search') ? 'rail-link active' : 'rail-link'} href="/search" aria-label="Search people" title="Search people"><Search /></Link>
           <Link className={pathname.startsWith('/groups') ? 'rail-link active' : 'rail-link'} href="/groups" aria-label="Groups" title="Groups"><UsersRound /></Link>
           <Link className={pathname.startsWith('/settings/sessions') ? 'rail-link active' : 'rail-link'} href="/settings/sessions" aria-label="Sessions and blocked users" title="Sessions"><Archive /></Link>
+          {session.role === 'MODERATOR' && (
+            <Link className={pathname.startsWith('/moderation') ? 'rail-link active' : 'rail-link'} href="/moderation" aria-label="Moderation" title="Moderation"><Flag /></Link>
+          )}
         </nav>
         <div className="rail-bottom">
           <Link className={pathname.startsWith('/settings') ? 'rail-link active' : 'rail-link'} href="/settings/privacy" aria-label="Privacy settings" title="Privacy settings"><Settings /></Link>
@@ -152,7 +171,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
             {darkMode ? <Sun /> : <Moon />}
           </button>
           <Link className="rail-profile" href="/profile" aria-label="Your profile">{initials}</Link>
-          <LogoutButton />
+          <LogoutButton className="rail-link" label="Sign out" iconOnly />
         </div>
       </aside>
 
@@ -203,7 +222,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
       )}
 
       <section className="main-panel">{children}</section>
-      <MobileNav pathname={pathname} />
+      <MobileNav pathname={pathname} role={session.role} />
     </div>
   );
 }

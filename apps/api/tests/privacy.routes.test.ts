@@ -33,10 +33,10 @@ test('gives a new user protective defaults', async () => {
     const { app } = setup();
     const res = await request(app).get('/api/privacy').set('Cookie', cookie);
     expect(res.body).toEqual({
-        profileVisibility: 'CONTACTS',
+        profileVisibility: 'NOBODY',
         onlineVisibility: 'NOBODY',
         lastSeen: 'NOBODY',
-        messageRequests: 'EVERYONE',
+        messageRequests: 'NOBODY',
         readReceipts: false,
         searchableByName: false,
     });

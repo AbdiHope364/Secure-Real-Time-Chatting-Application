@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { AlertCircle, Check, LockKeyhole, Shield, Trash2, TriangleAlert, Upload, X } from 'lucide-react';
+import { LogoutButton } from '../../../components/logout-button';
 import { apiFetch } from '../../../lib/api';
 
 type Profile = { id: string; username: string; fullName?: string; bio?: string };
@@ -171,44 +172,52 @@ export default function ProfilePage() {
 
   return (
     <>
-      <main className="page-content page-narrow">
-        <header className="page-heading"><div><h1>Your profile</h1><p>Choose what people see when they connect with you.</p></div></header>
+      <main className="page-content page-narrow has-footer">
+        <div className="dashboard-main">
+          <header className="page-heading">
+            <div><h1>Your profile</h1><p>Choose what people see when they connect with you.</p></div>
+          </header>
 
-        <form className="surface-card" onSubmit={saveProfile}>
-          <div className="avatar-upload">
-            <span className="avatar">{hasPicture || previewUrl ? <img src={avatarSrc} alt="Your profile preview" onError={() => { if (!previewUrl) setHasPicture(false); }} /> : initials}</span>
-            <div>
-              <label className="button-secondary"><Upload aria-hidden="true" />Upload photo<input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload profile photo" onChange={(event) => void uploadPicture(event.target.files?.[0])} /></label>
-              <p className="helper-text">JPEG, PNG or WebP · up to 2 MB</p>
+          <form className="surface-card" onSubmit={saveProfile}>
+            <div className="avatar-upload">
+              <span className="avatar">{hasPicture || previewUrl ? <img src={avatarSrc} alt="Your profile preview" onError={() => { if (!previewUrl) setHasPicture(false); }} /> : initials}</span>
+              <div>
+                <label className="button-secondary"><Upload aria-hidden="true" />Upload photo<input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload profile photo" onChange={(event) => void uploadPicture(event.target.files?.[0])} /></label>
+                <p className="helper-text">JPEG, PNG or WebP · up to 2 MB</p>
+              </div>
+              {hasPicture && <button className="icon-button" type="button" onClick={() => void removePicture()} aria-label="Remove profile picture"><X /></button>}
             </div>
-            {hasPicture && <button className="icon-button" type="button" onClick={() => void removePicture()} aria-label="Remove profile picture"><X /></button>}
-          </div>
-          <label className="field">Display name<input className="form-input" maxLength={80} value={profile.fullName ?? ''} onChange={(event) => setProfile({ ...profile, fullName: event.target.value })} /></label>
-          <label className="field">Username<input className="form-input" value={`@${profile.username}`} disabled aria-label="Username (cannot be changed)" /></label>
-          <label className="field">About you<textarea maxLength={160} placeholder="A little about yourself (optional)" value={profile.bio ?? ''} onChange={(event) => setProfile({ ...profile, bio: event.target.value })} /></label>
-          <button className="button-primary" type="submit"><Check aria-hidden="true" />Save changes</button>
-          {message && <p className={message.startsWith('Could not') || message.startsWith('Choose') ? 'form-error' : 'form-success'} role="status">{message}</p>}
-        </form>
-
-        <h2 className="section-title">Account security</h2>
-        <section className="surface-card">
-          <h2><LockKeyhole aria-hidden="true" size={17} /> Change password</h2>
-          <p>Changing your password will sign you out of all active sessions.</p>
-          <form onSubmit={changePassword}>
-            <label className="field">Current password<input className="form-input" type="password" autoComplete="current-password" maxLength={128} value={passwords.current} onChange={(event) => setPasswords({ ...passwords, current: event.target.value })} required /></label>
-            <label className="field">New password<input className="form-input" type="password" autoComplete="new-password" minLength={8} maxLength={128} value={passwords.next} onChange={(event) => setPasswords({ ...passwords, next: event.target.value })} required /></label>
-            <button className="button-secondary" type="submit">Update password</button>
-            {passwordMessage && <p className="form-error" role="alert">{passwordMessage}</p>}
+            <label className="field">Display name<input className="form-input" maxLength={80} value={profile.fullName ?? ''} onChange={(event) => setProfile({ ...profile, fullName: event.target.value })} /></label>
+            <label className="field">Username<input className="form-input" value={`@${profile.username}`} disabled aria-label="Username (cannot be changed)" /></label>
+            <label className="field">About you<textarea maxLength={160} placeholder="A little about yourself (optional)" value={profile.bio ?? ''} onChange={(event) => setProfile({ ...profile, bio: event.target.value })} /></label>
+            <button className="button-primary" type="submit"><Check aria-hidden="true" />Save changes</button>
+            {message && <p className={message.startsWith('Could not') || message.startsWith('Choose') ? 'form-error' : 'form-success'} role="status">{message}</p>}
           </form>
-        </section>
 
-        <h2 className="section-title">Danger zone</h2>
-        <section className="surface-card danger-card">
-          <h2><TriangleAlert aria-hidden="true" size={17} /> Delete account</h2>
-          <p>Your account will be deactivated right away. You have 14 days to cancel before personal account data is permanently deleted.</p>
-          <button className="button-danger" type="button" onClick={() => setDeletionDialog(true)}><Trash2 aria-hidden="true" />Request account deletion</button>
-        </section>
-        <div className="privacy-note"><strong><Shield aria-hidden="true" /> You’re in control</strong><p>Review your <Link href="/settings/privacy">privacy settings</Link> at any time.</p></div>
+          <h2 className="section-title">Account security</h2>
+          <section className="surface-card">
+            <h2><LockKeyhole aria-hidden="true" size={17} /> Change password</h2>
+            <p>Changing your password will sign you out of all active sessions.</p>
+            <form onSubmit={changePassword}>
+              <label className="field">Current password<input className="form-input" type="password" autoComplete="current-password" maxLength={128} value={passwords.current} onChange={(event) => setPasswords({ ...passwords, current: event.target.value })} required /></label>
+              <label className="field">New password<input className="form-input" type="password" autoComplete="new-password" minLength={8} maxLength={128} value={passwords.next} onChange={(event) => setPasswords({ ...passwords, next: event.target.value })} required /></label>
+              <button className="button-secondary" type="submit">Update password</button>
+              {passwordMessage && <p className="form-error" role="alert">{passwordMessage}</p>}
+            </form>
+          </section>
+
+          <h2 className="section-title">Danger zone</h2>
+          <section className="surface-card danger-card">
+            <h2><TriangleAlert aria-hidden="true" size={17} /> Delete account</h2>
+            <p>Your account will be deactivated right away. You have 14 days to cancel before personal account data is permanently deleted.</p>
+            <button className="button-danger" type="button" onClick={() => setDeletionDialog(true)}><Trash2 aria-hidden="true" />Request account deletion</button>
+          </section>
+          <div className="privacy-note"><strong><Shield aria-hidden="true" /> You’re in control</strong><p>Review your <Link href="/settings/privacy">privacy settings</Link> at any time.</p></div>
+        </div>
+
+        <footer className="dashboard-footer">
+          <LogoutButton className="button-danger" label="Log out" />
+        </footer>
       </main>
 
       {deletionDialog && (
