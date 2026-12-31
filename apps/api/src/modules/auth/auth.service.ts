@@ -28,6 +28,12 @@ export type ActiveSession = {
   current: boolean;
 };
 
+export type SessionRevocationEvent =
+  | { kind: "session"; sessionId: string }
+  | { kind: "user"; userId: string };
+
+type SessionRevocationListener = (event: SessionRevocationEvent) => void;
+
 export class DuplicateIdentityError extends Error {}
 export class InvalidCurrentPasswordError extends Error {}
 export class InvalidPasswordResetTokenError extends Error {}
@@ -61,11 +67,22 @@ function prismaBytes(value: Buffer): Uint8Array<ArrayBuffer> {
 }
 
 export class AuthService {
+  private readonly sessionRevocationListeners = new Set<SessionRevocationListener>();
+
   constructor(
     private readonly db: PrismaClient,
     private readonly passwordResetDelivery: PasswordResetDelivery = new UnconfiguredPasswordResetDelivery(),
     private readonly accountDeletionNotificationDelivery: AccountDeletionNotificationDelivery = new UnconfiguredAccountDeletionNotificationDelivery(),
   ) {}
+
+  onSessionRevoked(listener: SessionRevocationListener): () => void {
+    this.sessionRevocationListeners.add(listener);
+    return () => this.sessionRevocationListeners.delete(listener);
+  }
+
+  private notifySessionRevoked(event: SessionRevocationEvent) {
+    for (const listener of this.sessionRevocationListeners) listener(event);
+  }
 
   async register(input: RegistrationInput) {
     const usernameNormalized = normalizeIdentifier(input.username);
@@ -155,6 +172,26 @@ export class AuthService {
 
     if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.accountStatus !== AccountStatus.ACTIVE) return null;
 
+    return this.toAuthenticatedSession(session);
+  }
+
+  async validateSessionById(sessionId: string): Promise<AuthenticatedSession | null> {
+    const session = await this.db.session.findUnique({
+      where: { id: sessionId },
+      include: { user: { select: { id: true, username: true, accountStatus: true } } },
+    });
+    if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.accountStatus !== AccountStatus.ACTIVE) return null;
+
+    return this.toAuthenticatedSession(session);
+  }
+
+  private async toAuthenticatedSession(session: {
+    id: string;
+    userId: string;
+    expiresAt: Date;
+    lastSeenAt: Date;
+    user: { id: string; username: string };
+  }): Promise<AuthenticatedSession> {
     if (session.lastSeenAt.getTime() < Date.now() - 5 * 60 * 1000) {
       await this.db.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date() } });
     }
@@ -168,11 +205,17 @@ export class AuthService {
   }
 
   async revokeSession(token: string) {
+    const session = await this.db.session.findUnique({
+      where: { tokenHash: prismaBytes(hashToken(token)) },
+      select: { id: true },
+    });
+    if (!session) return false;
     const result = await this.db.session.updateMany({
-      where: { tokenHash: prismaBytes(hashToken(token)), revokedAt: null },
+      where: { id: session.id, revokedAt: null },
       data: { revokedAt: new Date() },
     });
-    return result.count > 0;
+    if (result.count > 0) this.notifySessionRevoked({ kind: "session", sessionId: session.id });
+    return result.count === 1;
   }
 
   async listActiveSessions(userId: string, currentSessionId: string): Promise<ActiveSession[]> {
@@ -189,6 +232,7 @@ export class AuthService {
       where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: new Date() } },
       data: { revokedAt: new Date() },
     });
+    if (result.count === 1) this.notifySessionRevoked({ kind: "session", sessionId });
     return result.count === 1;
   }
 
@@ -212,6 +256,7 @@ export class AuthService {
     });
 
     if (!updated) throw new InvalidCurrentPasswordError();
+    this.notifySessionRevoked({ kind: "user", userId });
   }
 
   async requestPasswordReset(email: string): Promise<void> {
@@ -275,6 +320,7 @@ export class AuthService {
       return true;
     });
     if (requested) {
+      this.notifySessionRevoked({ kind: "user", userId });
       await this.deliverAccountDeletionNotification(() =>
         this.accountDeletionNotificationDelivery.deliverDeletionRequested({ email: user.email, deletionDueAt }),
       );
@@ -339,7 +385,7 @@ export class AuthService {
   async confirmPasswordReset(token: string, newPassword: string): Promise<void> {
     const passwordHash = await hashPassword(newPassword);
     const now = new Date();
-    const reset = await this.db.$transaction(async (tx) => {
+    const resetUserId = await this.db.$transaction(async (tx) => {
       const record = await tx.passwordResetToken.findFirst({
         where: {
           tokenHash: prismaBytes(hashToken(token)),
@@ -349,19 +395,20 @@ export class AuthService {
         },
         select: { id: true, userId: true },
       });
-      if (!record) return false;
+      if (!record) return null;
 
       const consumed = await tx.passwordResetToken.updateMany({
         where: { id: record.id, consumedAt: null, expiresAt: { gt: now } },
         data: { consumedAt: now },
       });
-      if (consumed.count !== 1) return false;
+      if (consumed.count !== 1) return null;
 
       await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
       await tx.session.updateMany({ where: { userId: record.userId, revokedAt: null }, data: { revokedAt: now } });
-      return true;
+      return record.userId;
     });
 
-    if (!reset) throw new InvalidPasswordResetTokenError();
+    if (!resetUserId) throw new InvalidPasswordResetTokenError();
+    this.notifySessionRevoked({ kind: "user", userId: resetUserId });
   }
 }

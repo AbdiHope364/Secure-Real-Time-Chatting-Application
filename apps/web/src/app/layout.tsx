@@ -1,4 +1,5 @@
 import { AuthSessionProvider } from '../components/auth-session-provider';
+import { RealtimeProvider } from '../components/realtime-provider';
 import type { Metadata } from 'next';
 import './globals.css';
 
@@ -12,7 +13,11 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body><AuthSessionProvider>{children}</AuthSessionProvider></body>
+      <body>
+        <AuthSessionProvider>
+          <RealtimeProvider>{children}</RealtimeProvider>
+        </AuthSessionProvider>
+      </body>
     </html>
   );
 }
