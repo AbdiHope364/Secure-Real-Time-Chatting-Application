@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -87,20 +87,14 @@ export default function MainLayout({ children }: { children: ReactNode }) {
     if (isAdminUser) return;
     try {
       setConversations(await getConversations());
-      setConversationError('');
+      setConversationError(false);
     } catch {
-      setConversationError('Could not load conversations. Refresh the page to try again.');
+      setConversationError(true);
     }
   }, [isAdminUser]);
 
   useEffect(() => {
-    if (session && !isAdminUser) void loadConversations();
-  }, [isAdminUser, loadConversations, session]);
-
-  useEffect(() => {
-    if (!socket || isAdminUser) return;
-  useEffect(() => {
-    if (!session) return;
+    if (!session || isAdminUser) return;
     let active = true;
     const refresh = () => getConversations().then((items) => {
       if (active) { setConversations(items); setConversationError(false); }
@@ -108,13 +102,13 @@ export default function MainLayout({ children }: { children: ReactNode }) {
     void refresh();
     const timer = window.setInterval(() => { void refresh(); }, 10000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [pathname, session]);
+  }, [isAdminUser, pathname, session]);
 
   const visibleConversations = useMemo(() => conversations.filter((conversation) =>
     `${conversation.name} ${conversation.username} ${conversation.preview}`.toLowerCase().includes(conversationQuery.toLowerCase())), [conversationQuery, conversations]);
 
   useEffect(() => {
-    if (!socket) return;
+    if (!socket || isAdminUser) return;
 
     const updatePresence = (update: { userId: string; online?: boolean }) => {
       if (update.online !== undefined) {
@@ -123,12 +117,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
     };
 
     const refreshConversations = () => {
-      void getConversations()
-        .then((items) => {
-          setConversations(items);
-          setConversationError(false);
-        })
-        .catch(() => setConversationError(true));
+      void loadConversations();
     };
 
     socket.on(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
@@ -139,7 +128,6 @@ export default function MainLayout({ children }: { children: ReactNode }) {
       socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
     };
   }, [isAdminUser, loadConversations, socket]);
-  }, [socket]);
 
   function toggleTheme() {
     setDarkMode((current) => {

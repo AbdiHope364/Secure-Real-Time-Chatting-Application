@@ -105,13 +105,6 @@ model User {
   reportsAgainst          Report[]             @relation("ReportsAgainstUser")
   reportsReviewed         Report[]             @relation("ReportsReviewed")
   auditLogs               AdminAuditLog[]      @relation("AuditActor")
-  profile             Profile?
-  privacy             PrivacySetting?
-  sessions            Session[]
-  passwordResetTokens PasswordResetToken[]
-  createdConversations Conversation[] @relation("ConversationCreator")
-  conversationMembers ConversationMember[]
-  messages Message[]
 
   @@index([accountStatus, deletionDueAt])
   @@index([role, accountStatus])
