@@ -55,5 +55,6 @@ test('excludes blocked users and requires opt-in for names', async () => {
     if (!findManyCall) throw new Error("Expected user search to query the database");
     const { where } = findManyCall[0];
     expect(where.id.notIn).toEqual(['me', 'blocked']);
+    expect(where.role).toEqual({ not: 'ADMIN' });
     expect(where.OR[1].privacy).toEqual({ is: { searchableByName: true } });
 });

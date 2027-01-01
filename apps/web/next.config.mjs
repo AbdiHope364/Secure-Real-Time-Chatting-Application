@@ -4,12 +4,12 @@ import { dirname, resolve } from "node:path";
 
 const webDirectory = dirname(fileURLToPath(import.meta.url));
 const { loadEnvConfig } = nextEnv;
+const isDev = process.env.NODE_ENV !== "production";
 
 // Local development configuration is shared at the monorepo root. Environment
 // values supplied by the deployment environment take precedence over this file.
-loadEnvConfig(resolve(webDirectory, "../.."));
-
-const isDev = process.env.NODE_ENV !== "production";
+// Force-reload because Next.js calls loadEnvConfig(apps/web) before loading this config.
+loadEnvConfig(resolve(webDirectory, "../.."), isDev, console, true);
 function getWebSocketOrigin() {
   const appOrigin = process.env.APP_ORIGIN;
   if (!appOrigin) return isDev ? "ws:" : "";
@@ -75,13 +75,15 @@ function getInternalApiUrl() {
 const internalApiUrl = getInternalApiUrl();
 
 /** @type {import("next").NextConfig} */
+const defaultDistDir = process.env.NODE_ENV === "production" ? ".next" : ".next-dev";
+
 const nextConfig = {
   output: "standalone",
   outputFileTracingRoot: resolve(webDirectory, "../.."),
   // Keep development's incrementally compiled artifacts separate from a
   // production build. `next dev` and `next build` emit incompatible server
   // runtimes, so sharing `.next` can leave old route chunks behind.
-  distDir: process.env.NODE_ENV === "production" ? ".next" : ".next-dev",
+  distDir: process.env.NEXT_DIST_DIR || defaultDistDir,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

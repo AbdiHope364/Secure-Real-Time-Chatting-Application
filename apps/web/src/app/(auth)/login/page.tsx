@@ -68,6 +68,13 @@ export default function LoginPage() {
       if (response.status === 200) {
         const session = await refreshSession();
         if (session) {
+          if (session.role === 'ADMIN') {
+            router.replace('/admin');
+          } else if (session.role === 'MODERATOR') {
+            router.replace('/moderation');
+          } else {
+            router.replace('/profile');
+          }
           router.replace('/dashboard');
           return;
         }

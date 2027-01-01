@@ -24,6 +24,7 @@ import {
   type ChatMessage,
   type ConversationDetails,
 } from '../../../../lib/api';
+import { submitReport, type ReportCategory } from '../../../../lib/admin-api';
 
 function MessageSkeleton() {
   return (
@@ -50,9 +51,13 @@ export default function ConversationPage() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [blocked, setBlocked] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<
+    { type: 'CONVERSATION' } | { type: 'MESSAGE'; messageId: string } | null
+  >(null);
   const [toast, setToast] = useState('');
-  const [reportReason, setReportReason] = useState('');
+  const [reportReason, setReportReason] = useState<ReportCategory | ''>('');
+  const [reportDetails, setReportDetails] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
   const [presence, setPresence] = useState<boolean | null>(null);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
@@ -251,12 +256,36 @@ export default function ConversationPage() {
     }, []);
   }
 
-  function submitReport(event: FormEvent<HTMLFormElement>) {
+  async function submitConversationReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!reportReason) return;
-    setReportOpen(false);
-    setReportReason('');
-    setToast('Report preview submitted. No live report was sent.');
+    if (!reportReason || !reportTarget || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      await submitReport(
+        reportTarget.type === 'MESSAGE'
+          ? {
+              targetType: 'MESSAGE',
+              targetConversationId: conversationId,
+              targetMessageId: reportTarget.messageId,
+              category: reportReason,
+              details: reportDetails.trim() || undefined,
+            }
+          : {
+              targetType: 'CONVERSATION',
+              targetConversationId: conversationId,
+              category: reportReason,
+              details: reportDetails.trim() || undefined,
+            },
+      );
+      setReportTarget(null);
+      setReportReason('');
+      setReportDetails('');
+      setToast('Report submitted to the moderation team.');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not submit report. Please try again.');
+    } finally {
+      setSubmittingReport(false);
+    }
   }
 
   function getDayLabel(dateValue: string) {
@@ -294,7 +323,7 @@ export default function ConversationPage() {
           <div className="chat-header-actions">
             <button className="icon-button" type="button" aria-label="Conversation details" title="Conversation details" onClick={() => setToast(isGroup ? 'Group details are available in Groups.' : 'Your privacy settings control who can see your activity.')}><Info /></button>
             {!isGroup && <button className="icon-button" type="button" aria-label={blocked ? 'Unblock this person' : 'Block this person'} title={blocked ? 'Unblock' : 'Block'} onClick={() => { setBlocked((current) => !current); setToast(blocked ? 'Unblocked in this preview; this change is not saved.' : 'Blocked in this preview; this change is not saved.'); }}><Shield /></button>}
-            <button className="icon-button" type="button" aria-label="Report this conversation" title="Report conversation" onClick={() => setReportOpen(true)}><Flag /></button>
+            <button className="icon-button" type="button" aria-label="Report this conversation" title="Report conversation" onClick={() => setReportTarget({ type: 'CONVERSATION' })}><Flag /></button>
           </div>
         </header>
 
@@ -335,7 +364,7 @@ export default function ConversationPage() {
                         <summary aria-label={`Actions for message ${index + 1}`}><MoreHorizontal /></summary>
                         <div className="message-menu-popover">
                           {message.own && <button className="danger" type="button" onClick={() => setMessages((current) => current.filter((item) => item.id !== message.id))}><Trash2 />Delete</button>}
-                          {!message.own && <button type="button" onClick={() => setReportOpen(true)}><Flag />Report</button>}
+                          {!message.own && <button type="button" onClick={() => setReportTarget({ type: 'MESSAGE', messageId: message.id })}><Flag />Report</button>}
                         </div>
                       </details>
                     </article>
@@ -377,22 +406,52 @@ export default function ConversationPage() {
         </div>
       </main>
 
-      {reportOpen && (
-        <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setReportOpen(false); }}>
+      {reportTarget && (
+        <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setReportTarget(null); }}>
           <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="report-title">
             <div className="dialog-header">
-              <div><h2 id="report-title">Report conversation</h2><p>Reports are reviewed by our moderation team.</p></div>
-              <button className="icon-button" type="button" aria-label="Close report dialog" onClick={() => setReportOpen(false)}><X /></button>
+              <div>
+                <h2 id="report-title">
+                  {reportTarget.type === 'MESSAGE' ? 'Report message' : 'Report conversation'}
+                </h2>
+                <p>Reports are reviewed by our moderation team and logged securely.</p>
+              </div>
+              <button className="icon-button" type="button" aria-label="Close report dialog" onClick={() => setReportTarget(null)}><X /></button>
             </div>
-            <form onSubmit={submitReport}>
-              {['Harassment or bullying', 'Spam or unwanted messages', 'Inappropriate content', 'Something else'].map((reason) => (
-                <label className="radio-option" key={reason}><input type="radio" name="report-reason" value={reason} checked={reportReason === reason} onChange={() => setReportReason(reason)} required />{reason}</label>
+            <form onSubmit={(event) => void submitConversationReport(event)}>
+              {[
+                { value: 'HARASSMENT', label: 'Harassment or bullying' },
+                { value: 'SPAM', label: 'Spam or unwanted messages' },
+                { value: 'INAPPROPRIATE_CONTENT', label: 'Inappropriate content' },
+                { value: 'IMPERSONATION', label: 'Impersonation' },
+                { value: 'OTHER', label: 'Something else' },
+              ].map((option) => (
+                <label className="radio-option" key={option.value}>
+                  <input
+                    type="radio"
+                    name="report-reason"
+                    value={option.value}
+                    checked={reportReason === option.value}
+                    onChange={() => setReportReason(option.value as ReportCategory)}
+                    required
+                  />
+                  {option.label}
+                </label>
               ))}
-              <label className="field report-details-field">Additional details (optional)<textarea maxLength={500} placeholder="Share anything that may help our review." /></label>
-              <p className="preview-disclaimer">Reporting is not connected to the moderation service yet.</p>
+              <label className="field report-details-field">
+                Additional details (optional)
+                <textarea
+                  maxLength={500}
+                  value={reportDetails}
+                  onChange={(event) => setReportDetails(event.target.value)}
+                  placeholder="Share anything that may help our review."
+                />
+              </label>
               <div className="dialog-actions">
-                <button className="button-secondary" type="button" onClick={() => setReportOpen(false)}>Cancel</button>
-                <button className="button-primary" type="submit" disabled={!reportReason}>Submit report</button>
+                <button className="button-secondary" type="button" onClick={() => setReportTarget(null)}>Cancel</button>
+                <button className="button-primary" type="submit" disabled={!reportReason || submittingReport}>
+                  {submittingReport ? 'Submitting…' : 'Submit report'}
+                </button>
               </div>
             </form>
           </section>

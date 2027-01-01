@@ -627,6 +627,7 @@ describe("auth HTTP routes", () => {
       expect(valid.status).toBe(200);
       const body = await valid.text();
       expect(body).not.toContain("raw-session-token");
+      expect(JSON.parse(body).user).not.toHaveProperty("role");
       expect(valid.headers.get("set-cookie")).toContain("HttpOnly");
       expect(valid.headers.get("set-cookie")).toContain("SameSite=Lax");
       expect(auth.authenticate).toHaveBeenNthCalledWith(1, "alice@example.com", "wrong password");
@@ -680,6 +681,20 @@ describe("auth HTTP routes", () => {
     await withServer(createApp(auth as unknown as AuthService), async (baseUrl) => {
       const unauthorized = await fetch(`${baseUrl}/api/auth/session`);
       expect(unauthorized.status).toBe(401);
+
+      const userSession = await fetch(`${baseUrl}/api/auth/session`, {
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=encoded-token` },
+      });
+      expect(userSession.status).toBe(200);
+      await expect(userSession.json()).resolves.toMatchObject({
+        session: { sessionId: "session-1", userId: "user-1", username: "alice" },
+      });
+
+      auth.validateSession.mockResolvedValueOnce({ sessionId: "session-1", userId: "user-1", username: "alice", role: "USER", expiresAt: new Date(Date.now() + 60_000) });
+      const explicitUserRoleSession = await fetch(`${baseUrl}/api/auth/session`, {
+        headers: { Cookie: `${env.SESSION_COOKIE_NAME}=encoded-token` },
+      });
+      expect((await explicitUserRoleSession.json()).session).not.toHaveProperty("role");
 
       const logout = await request(baseUrl, "/api/auth/logout", {
         method: "POST",

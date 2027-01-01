@@ -7,27 +7,45 @@ const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
 };
 
-const connectionString = process.env.DATABASE_URL;
+let cachedPrisma: PrismaClient | undefined = globalForPrisma.prisma;
 
-if (!connectionString) {
-  throw new Error("DATABASE_URL is required to initialize Prisma.");
-}
+function getPrismaClient(): PrismaClient {
+  if (cachedPrisma) {
+    return cachedPrisma;
+  }
 
-const adapter = new PrismaPg({ connectionString });
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error("DATABASE_URL is required to initialize Prisma.");
+  }
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
+  const adapter = new PrismaPg({ connectionString });
+  const client = new PrismaClient({
     adapter,
     log: process.env.NODE_ENV === "development"
       ? ["warn", "error"]
       : ["error"],
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
+  cachedPrisma = client;
+
+  if (process.env.NODE_ENV !== "production") {
+    globalForPrisma.prisma = client;
+  }
+
+  return client;
 }
 
+export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
+  get(_target, prop) {
+    const client = getPrismaClient();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});
+
 export async function disconnectDatabase() {
-  await prisma.$disconnect();
+  if (cachedPrisma) {
+    await cachedPrisma.$disconnect();
+  }
 }

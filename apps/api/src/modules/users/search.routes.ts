@@ -35,6 +35,7 @@ export function searchRouter(db: SearchStore, blockedIds: (userId: string) => Pr
         const users = await db.user.findMany({
             where: {
                 accountStatus: 'ACTIVE',
+                role: { not: 'ADMIN' },
                 id: { notIn: [userId, ...hidden] },
                 OR: [
                     { username: { equals: query.data, mode: 'insensitive' } },

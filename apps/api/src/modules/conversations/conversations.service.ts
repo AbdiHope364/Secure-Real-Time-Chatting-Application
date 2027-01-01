@@ -3,6 +3,7 @@ import {
   ConversationRole,
   ConversationType,
   Prisma,
+  UserRole,
   type PrismaClient,
 } from "@prisma/client";
 import { publishConversationChange } from "./conversation-events";
@@ -24,6 +25,18 @@ function directKey(firstUserId: string, secondUserId: string) {
 export class ConversationsService {
   constructor(private readonly db: PrismaClient) {}
 
+  private async getMaxGroupMembers(): Promise<number> {
+    try {
+      const setting = await (this.db as Partial<PrismaClient>).platformSetting?.findUnique?.({
+        where: { id: "default" },
+        select: { maxGroupMembers: true },
+      });
+      return setting?.maxGroupMembers ?? MAX_GROUP_MEMBERS;
+    } catch {
+      return MAX_GROUP_MEMBERS;
+    }
+  }
+
   async createDirect(userId: string, otherUserId: string) {
     if (userId === otherUserId) throw new InvalidConversationError();
 
@@ -31,6 +44,7 @@ export class ConversationsService {
       where: {
         id: { in: [userId, otherUserId] },
         accountStatus: AccountStatus.ACTIVE,
+        role: { not: UserRole.ADMIN },
       },
       select: { id: true },
     });
@@ -60,12 +74,17 @@ export class ConversationsService {
 
   async createGroup(userId: string, name: string, memberIds: string[]) {
     const allMemberIds = [...new Set([userId, ...memberIds])];
-    if (allMemberIds.length < 2 || allMemberIds.length > MAX_GROUP_MEMBERS) {
+    const maxGroupMembers = await this.getMaxGroupMembers();
+    if (allMemberIds.length < 2 || allMemberIds.length > maxGroupMembers) {
       throw new InvalidConversationError();
     }
 
     const activeUsers = await this.db.user.findMany({
-      where: { id: { in: allMemberIds }, accountStatus: AccountStatus.ACTIVE },
+      where: {
+        id: { in: allMemberIds },
+        accountStatus: AccountStatus.ACTIVE,
+        role: { not: UserRole.ADMIN },
+      },
       select: { id: true },
     });
     if (activeUsers.length !== allMemberIds.length) throw new ConversationNotFoundError();
@@ -369,10 +388,11 @@ export class ConversationsService {
   }
 
   async addGroupMember(actorId: string, conversationId: string, userId: string) {
+    const maxGroupMembers = await this.getMaxGroupMembers();
     await this.withSerializableTransaction(async (tx) => {
       await this.requireGroupAdmin(actorId, conversationId, tx);
       const user = await tx.user.findFirst({
-        where: { id: userId, accountStatus: AccountStatus.ACTIVE },
+        where: { id: userId, accountStatus: AccountStatus.ACTIVE, role: { not: UserRole.ADMIN } },
         select: { id: true },
       });
       if (!user) throw new ConversationNotFoundError();
@@ -380,7 +400,7 @@ export class ConversationsService {
       const activeMemberCount = await tx.conversationMember.count({
         where: { conversationId, leftAt: null },
       });
-      if (activeMemberCount >= MAX_GROUP_MEMBERS) throw new GroupMemberLimitError();
+      if (activeMemberCount >= maxGroupMembers) throw new GroupMemberLimitError();
 
       const existing = await tx.conversationMember.findUnique({
         where: { conversationId_userId: { conversationId, userId } },

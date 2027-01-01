@@ -38,7 +38,10 @@ export function clearSessionCookie(res: Response) {
   });
 }
 
-export function authRouter(authService: AuthService) {
+export function authRouter(
+  authService: AuthService,
+  isRegistrationEnabled: () => Promise<boolean> = async () => true,
+) {
   const router = Router();
   const registrationLimiter = rateLimit({ ...limiterOptions, limit: 5 });
   const loginLimiter = rateLimit({ ...limiterOptions, limit: 5 });
@@ -60,6 +63,10 @@ export function authRouter(authService: AuthService) {
     }
 
     try {
+      if (!(await isRegistrationEnabled())) {
+        res.status(403).json({ error: "New account registrations are currently disabled" });
+        return;
+      }
       const user = await authService.register(body.data);
       res.status(201).json({ user });
     } catch (error) {
@@ -86,7 +93,14 @@ export function authRouter(authService: AuthService) {
       }
       const { token, expiresAt } = await authService.createSession(user.id, req.get("user-agent"));
       res.cookie(env.SESSION_COOKIE_NAME, token, sessionCookieOptions(expiresAt));
-      res.status(200).json({ user: { id: user.id, fullName: user.fullName, username: user.username } });
+      res.status(200).json({
+        user: {
+          id: user.id,
+          fullName: user.fullName,
+          username: user.username,
+          ...(user.role && user.role !== "USER" ? { role: user.role } : {}),
+        },
+      });
     } catch (error) {
       if (error instanceof AccountNotActiveError) {
         res.status(401).json({ error: "Invalid email or password" });
@@ -108,7 +122,16 @@ export function authRouter(authService: AuthService) {
   });
 
   router.get("/session", authenticate(authService), (req, res) => {
-    res.status(200).json({ session: req.auth });
+    const session = req.auth!;
+    res.status(200).json({
+      session: {
+        sessionId: session.sessionId,
+        userId: session.userId,
+        username: session.username,
+        expiresAt: session.expiresAt,
+        ...(session.role && session.role !== "USER" ? { role: session.role } : {}),
+      },
+    });
   });
 
   router.post("/password/change", requireSameOrigin, authenticate(authService), passwordChangeLimiter, async (req, res, next) => {

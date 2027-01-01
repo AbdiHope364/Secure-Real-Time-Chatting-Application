@@ -1,3 +1,4 @@
+import "../config/env";
 import { disconnectDatabase, prisma } from "@securechat/database";
 import { AccountDeletionFinalizer } from "../modules/auth/account-deletion.service";
 

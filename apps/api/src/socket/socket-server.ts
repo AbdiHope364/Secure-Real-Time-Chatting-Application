@@ -133,7 +133,7 @@ export function attachSocketServer(
     }
 
     void authService.validateSession(token).then((session) => {
-      if (!session) {
+      if (!session || session.role === "ADMIN") {
         next(new Error("Authentication required"));
         return;
       }
