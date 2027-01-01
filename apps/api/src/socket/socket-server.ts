@@ -119,6 +119,7 @@ export function attachSocketServer(
 ) {
   const io: RealtimeIO = new Server(httpServer, {
     path: "/socket.io",
+    addTrailingSlash: false,
     cors: { origin: env.APP_ORIGIN, credentials: true },
     allowRequest: (request, callback) => {
       callback(null, request.headers.origin === env.APP_ORIGIN);
