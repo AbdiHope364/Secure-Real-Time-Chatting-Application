@@ -122,7 +122,7 @@ export function attachSocketServer(
     addTrailingSlash: false,
     cors: { origin: env.APP_ORIGIN, credentials: true },
     allowRequest: (request, callback) => {
-      callback(null, request.headers.origin === env.APP_ORIGIN);
+      callback(null, !request.headers.origin || request.headers.origin === env.APP_ORIGIN);
     },
   });
 
