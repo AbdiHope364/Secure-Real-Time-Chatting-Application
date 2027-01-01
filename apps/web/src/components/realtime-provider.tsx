@@ -68,6 +68,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     const client = io({
       path: '/socket.io',
+      addTrailingSlash: false,
       withCredentials: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
