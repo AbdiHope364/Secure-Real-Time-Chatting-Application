@@ -3,8 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "typecheck": "tsc --noEmit"
+    "build": "pnpm --filter @securechat/shared run build && next build",
+    "typecheck": "pnpm --filter @securechat/shared run build && tsc --noEmit"
   },
   "dependencies": {
     "@next/env": "^15.5.31",
