@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Flag, Search, ShieldCheck, UserRoundSearch, X } from 'lucide-react';
 import { apiFetch, createDirectConversation } from '../../../lib/api';
@@ -22,41 +22,68 @@ export default function SearchPage() {
   const [submittingReport, setSubmittingReport] = useState(false);
   const [toast, setToast] = useState('');
   const [startingConversation, setStartingConversation] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const requestId = useRef(0);
 
-  async function search(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
+  useEffect(() => {
+    const currentRequest = ++requestId.current;
     const text = query.trim();
-    setUsers([]);
-    setSearched(true);
-    setError('');
-    if (text.length < 3) {
-      setError('Enter at least 3 characters to search.');
-      return;
-    }
 
     setLoading(true);
-    try {
-      const response = await apiFetch(`/api/users/search?q=${encodeURIComponent(text)}`);
-      if (!response.ok) {
-        setError(response.status === 429 ? 'Too many searches. Please wait a minute and try again.' : 'Search failed. Please try again.');
-        return;
+    setError('');
+    setSearched(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const endpoint = text.length >= 3
+          ? `/api/users/search?q=${encodeURIComponent(text)}`
+          : '/api/users/search';
+
+        const response = await apiFetch(endpoint);
+
+        if (currentRequest !== requestId.current) return;
+
+        if (!response.ok) {
+          setError(
+            response.status === 429
+              ? 'Too many searches. Please wait a minute and try again.'
+              : 'Search failed. Please try again.'
+          );
+          setUsers([]);
+          return;
+        }
+
+        setUsers(await response.json() as FoundUser[]);
+      } catch {
+        if (currentRequest === requestId.current) {
+          setError('We couldn’t load people. Check your connection and try again.');
+          setUsers([]);
+        }
+      } finally {
+        if (currentRequest === requestId.current) {
+          setLoading(false);
+        }
       }
-      setUsers(await response.json() as FoundUser[]);
-    } catch {
-      setError('We couldn’t complete your search. Check your connection and try again.');
-    } finally {
-      setLoading(false);
-    }
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [query, refreshKey]);
+
+  function search(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    setRefreshKey((current) => current + 1);
   }
 
   async function messageUser(userId: string) {
+    if (startingConversation) return;
     setStartingConversation(userId);
     try {
       const conversationId = await createDirectConversation(userId);
-      router.push(`/chats/${conversationId}`);
-    } catch {
-      setToast('Could not start a conversation. Please try again.');
-      window.setTimeout(() => setToast(''), 2600);
+      router.push(`/chats/${encodeURIComponent(conversationId)}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not start a conversation. Please try again.';
+      setToast(message);
+      window.setTimeout(() => setToast(''), 3200);
     } finally {
       setStartingConversation('');
     }
@@ -103,7 +130,7 @@ export default function SearchPage() {
           <label className="conversation-search">
             <Search aria-hidden="true" />
             <span className="sr-only">Search by name or username</span>
-            <input type="search" maxLength={50} placeholder="Name or username" value={query} onChange={(event) => { setQuery(event.target.value); setError(''); }} />
+            <input type="search" maxLength={50} placeholder="Name or username" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
           <button className="button-primary" type="submit" disabled={loading}><Search aria-hidden="true" />{loading ? 'Searching…' : 'Search'}</button>
         </form>
@@ -113,28 +140,21 @@ export default function SearchPage() {
           {!loading && error && (
             <div className="empty-state" role="alert">
               <span className="empty-state-icon"><AlertCircle /></span><h2>We couldn’t search right now</h2><p>{error}</p>
-              {query.trim().length >= 3 && <button className="button-secondary" type="button" onClick={() => void search()}>Try again</button>}
+              {query.trim().length >= 3 && <button className="button-secondary" type="button" onClick={() => search()}>Try again</button>}
             </div>
           )}
           {!loading && !error && !users.length && (
             <div className="empty-state">
               <span className="empty-state-icon"><UserRoundSearch /></span>
               <h2>{searched ? 'No people found' : 'Find someone to talk to'}</h2>
-              <p>{searched ? 'Try another name or an exact username.' : 'Search by name or username to start a new conversation.'}</p>
+              <p>{searched ? 'Try another name or an exact username.' : 'Showing people automatically. Type at least 3 characters to search by name or username.'}</p>
             </div>
           )}
           {!loading && !error && users.length > 0 && (
             <ul className="user-result-list">
               {users.map((user, index) => {
                 const isBlocked = blockedUsers.includes(user.username);
-                function toggleBlock(username: string) {
-    const alreadyBlocked = blockedUsers.includes(username);
-    setBlockedUsers((current) => alreadyBlocked ? current.filter((name) => name !== username) : [...current, username]);
-    setToast(alreadyBlocked ? `@${username} unblocked in this preview.` : `@${username} blocked in this preview.`);
-    window.setTimeout(() => setToast(''), 2600);
-  }
-
-  return (
+                return (
                   <li className="user-result" key={user.id}>
                     <span className={`avatar ${index % 2 ? 'avatar-lilac' : ''}`} aria-hidden="true">{(user.fullName || user.username).slice(0, 1).toUpperCase()}</span>
                     <div className="user-result-main"><strong>{user.fullName || user.username}</strong><span>@{user.username}</span></div>
