@@ -16,3 +16,4 @@ storage/
 coverage
 .DS_Store
 storage/
+.vercel

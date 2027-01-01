@@ -1,14 +1,14 @@
 export function apiFetch(path: string, init: RequestInit = {}) {
-  return fetch(path, {
-    ...init,
-    credentials: "include",
-  });
+  return fetch(path, { ...init, credentials: "include" });
 }
 
 export type Conversation = {
   id: string;
   name: string;
+  username: string;
+  userId: string;
   preview: string;
+  lastMessageAt: string;
   unread: number;
   online: boolean;
   group: boolean;
@@ -18,6 +18,8 @@ export type Conversation = {
 
 export type ChatMessage = {
   id: string;
+  conversationId?: string;
+  senderId?: string;
   sender: string;
   content: string;
   sentAt: string;
@@ -25,14 +27,11 @@ export type ChatMessage = {
   status?: "sent" | "delivered" | "read";
 };
 
-type ConversationSummary = {
+export type Profile = {
   id: string;
-  type: "DIRECT" | "GROUP";
-  name: string;
-  otherUserId: string | null;
-  memberCount: number;
-  updatedAt: string;
-  lastMessage: { content: string; sentAt: string; sender: string } | null;
+  username: string;
+  fullName?: string;
+  bio?: string;
 };
 
 export type ConversationDetails = {
@@ -46,7 +45,26 @@ export type ConversationDetails = {
   }>;
 };
 
-export type FoundUser = { id: string; username: string; fullName?: string };
+export type FoundUser = {
+  id: string;
+  username: string;
+  fullName?: string;
+};
+
+type ConversationSummary = {
+  id: string;
+  type: "DIRECT" | "GROUP";
+  name: string;
+  otherUserId: string | null;
+  memberCount: number;
+  updatedAt: string;
+  lastMessage: {
+    id: string;
+    content: string;
+    sentAt: string;
+    sender: string;
+  } | null;
+};
 
 export async function searchUsers(query: string): Promise<FoundUser[]> {
   const response = await apiFetch(`/api/users/search?q=${encodeURIComponent(query)}`);
@@ -57,11 +75,18 @@ export async function searchUsers(query: string): Promise<FoundUser[]> {
 export async function getConversations(): Promise<Conversation[]> {
   const response = await apiFetch("/api/conversations");
   if (!response.ok) throw new Error("Could not load conversations");
-  const payload = (await response.json()) as { conversations: ConversationSummary[] };
+
+  const payload = (await response.json()) as {
+    conversations: ConversationSummary[];
+  };
+
   return payload.conversations.map((conversation) => ({
     id: conversation.id,
     name: conversation.name,
+    username: conversation.name,
+    userId: conversation.otherUserId ?? conversation.id,
     preview: conversation.lastMessage?.content ?? "Start a conversation",
+    lastMessageAt: conversation.lastMessage?.sentAt ?? conversation.updatedAt,
     unread: 0,
     online: false,
     group: conversation.type === "GROUP",
@@ -71,45 +96,76 @@ export async function getConversations(): Promise<Conversation[]> {
 }
 
 export async function getMessages(conversationId: string): Promise<ChatMessage[]> {
-  const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`);
+  const response = await apiFetch(
+    `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+  );
   if (!response.ok) throw new Error("Could not load messages");
-  const payload = (await response.json()) as { messages: ChatMessage[] };
+
+  const payload = (await response.json()) as {
+    messages: ChatMessage[];
+    hasMore: boolean;
+  };
+
   return payload.messages;
 }
 
-export async function getConversationDetails(conversationId: string) {
-  const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversationId)}`);
+export async function getConversationDetails(
+  conversationId: string,
+): Promise<ConversationDetails> {
+  const response = await apiFetch(
+    `/api/conversations/${encodeURIComponent(conversationId)}`,
+  );
   if (!response.ok) throw new Error("Could not load conversation");
-  const payload = (await response.json()) as { conversation: ConversationDetails };
+
+  const payload = (await response.json()) as {
+    conversation: ConversationDetails;
+  };
+
   return payload.conversation;
 }
 
-export async function createDirectConversation(userId: string) {
+export async function createDirectConversation(userId: string): Promise<string> {
   const response = await apiFetch("/api/conversations/direct", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ userId }),
   });
   if (!response.ok) throw new Error("Could not start conversation");
-  const payload = (await response.json()) as { conversation: { id: string } };
+
+  const payload = (await response.json()) as {
+    conversation: { id: string };
+  };
+
   return payload.conversation.id;
 }
 
-export async function createGroup(name: string, memberIds: string[]) {
+export async function startConversation(userId: string): Promise<{ id: string }> {
+  return { id: await createDirectConversation(userId) };
+}
+
+export async function createGroup(name: string, memberIds: string[]): Promise<string> {
   const response = await apiFetch("/api/conversations/groups", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, memberIds }),
   });
   if (!response.ok) throw new Error("Could not create group");
-  const payload = (await response.json()) as { conversation: { id: string } };
+
+  const payload = (await response.json()) as {
+    conversation: { id: string };
+  };
+
   return payload.conversation.id;
 }
 
 export async function addGroupMember(conversationId: string, userId: string) {
   const response = await apiFetch(
     `/api/conversations/groups/${encodeURIComponent(conversationId)}/members`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId }) },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId }),
+    },
   );
   if (!response.ok) throw new Error("Could not add group member");
 }

@@ -15,11 +15,6 @@ type ActiveSession = {
   current: boolean;
 };
 
-type BlockedUser = { id: string; name: string; username: string };
-const sampleBlockedUsers: BlockedUser[] = [
-  { id: 'preview-1', name: 'Alex Morgan', username: 'quiet-oak' },
-];
-
 function deviceDescription(userAgent: string | null) {
   if (!userAgent) return { name: 'Unknown device', icon: Laptop };
   if (/android|iphone|ipad|mobile/i.test(userAgent)) return { name: /iphone/i.test(userAgent) ? 'iPhone' : /ipad/i.test(userAgent) ? 'iPad' : 'Mobile device', icon: Smartphone };
@@ -36,7 +31,6 @@ export default function SessionsPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [revoking, setRevoking] = useState('');
   const [notice, setNotice] = useState('');
-  const [blockedUsers, setBlockedUsers] = useState(sampleBlockedUsers);
 
   useEffect(() => {
     let active = true;
@@ -104,21 +98,6 @@ export default function SessionsPage() {
       </section>
       {notice && <p className={notice.endsWith('.') && notice.includes('Device') ? 'form-success' : 'form-error'} role="status">{notice}</p>}
 
-      <h2 className="section-title">Blocked users</h2>
-      <div className="inline-alert preview-alert"><ShieldCheck aria-hidden="true" /><span>Blocked user controls are a design preview and aren’t connected to a server endpoint.</span></div>
-      <section className="surface-card">
-        {blockedUsers.length ? (
-          <ul className="user-result-list">
-            {blockedUsers.map((user) => <li className="user-result" key={user.id}>
-              <span className="avatar avatar-lilac" aria-hidden="true">{user.name.slice(0, 1)}</span>
-              <span className="user-result-main"><strong>{user.name}</strong><span>@{user.username} · Sample blocked user</span></span>
-              <button className="button-secondary" type="button" onClick={() => setBlockedUsers((current) => current.filter((entry) => entry.id !== user.id))}>Unblock</button>
-            </li>)}
-          </ul>
-        ) : (
-          <div className="empty-state"><span className="empty-state-icon"><ShieldCheck /></span><h2>No blocked users</h2><p>People you block will appear here, where you can unblock them at any time.</p></div>
-        )}
-      </section>
     </main>
   );
 }

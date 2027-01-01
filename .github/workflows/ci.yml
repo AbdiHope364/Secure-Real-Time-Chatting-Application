@@ -15,7 +15,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -36,7 +36,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f apps/api/Dockerfile -t securechat-api .
-      - run: docker build -f apps/web/Dockerfile -t securechat-web .
+      - name: Build web Docker image
+        run: |
+          docker build \
+            -f apps/web/Dockerfile \
+            --build-arg INTERNAL_API_URL=http://api:4000 \
+            -t securechat-web .
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: securechat-api

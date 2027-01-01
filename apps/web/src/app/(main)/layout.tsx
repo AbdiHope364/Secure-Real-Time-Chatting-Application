@@ -1,16 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Archive,
-  Bell,
   CircleHelp,
   Flag,
+  LayoutDashboard,
+  LogOut,
   MessageCircle,
   Moon,
-  Plus,
   Search,
   Settings,
   Shield,
@@ -28,6 +28,9 @@ function MobileNav({ pathname, role }: { pathname: string; role?: UserRole }) {
     <nav className="mobile-nav" aria-label="Main navigation">
       <Link className={pathname.startsWith('/chats') ? 'active' : ''} href="/chats" aria-label="Chats">
         <MessageCircle aria-hidden="true" /><span>Chats</span>
+      </Link>
+      <Link className={pathname === '/dashboard' ? 'active' : ''} href="/dashboard" aria-label="Dashboard">
+        <LayoutDashboard aria-hidden="true" /><span>Home</span>
       </Link>
       <Link className={pathname.startsWith('/search') ? 'active' : ''} href="/search" aria-label="Search">
         <Search aria-hidden="true" /><span>Search</span>
@@ -54,7 +57,8 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   const { socket } = useRealtime();
   const [darkMode, setDarkMode] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [conversationError, setConversationError] = useState('');
+  const [conversationQuery, setConversationQuery] = useState('');
+  const [conversationError, setConversationError] = useState(false);
   const [presence, setPresence] = useState<Record<string, boolean>>({});
   const isConversation = pathname.startsWith('/chats/');
   const isChatSection = pathname === '/chats' || isConversation;
@@ -95,19 +99,47 @@ export default function MainLayout({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!socket || isAdminUser) return;
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    const refresh = () => getConversations().then((items) => {
+      if (active) { setConversations(items); setConversationError(false); }
+    }).catch(() => { if (active) setConversationError(true); });
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pathname, session]);
+
+  const visibleConversations = useMemo(() => conversations.filter((conversation) =>
+    `${conversation.name} ${conversation.username} ${conversation.preview}`.toLowerCase().includes(conversationQuery.toLowerCase())), [conversationQuery, conversations]);
+
+  useEffect(() => {
+    if (!socket) return;
+
     const updatePresence = (update: { userId: string; online?: boolean }) => {
       if (update.online !== undefined) {
         setPresence((current) => ({ ...current, [update.userId]: update.online! }));
       }
     };
-    const updateConversations = () => void loadConversations();
+
+    const refreshConversations = () => {
+      void getConversations()
+        .then((items) => {
+          setConversations(items);
+          setConversationError(false);
+        })
+        .catch(() => setConversationError(true));
+    };
+
     socket.on(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
-    socket.on(SOCKET_EVENTS.CONVERSATION_UPDATED, updateConversations);
+    socket.on(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
+
     return () => {
       socket.off(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
-      socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, updateConversations);
+      socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
     };
   }, [isAdminUser, loadConversations, socket]);
+  }, [socket]);
 
   function toggleTheme() {
     setDarkMode((current) => {
@@ -156,6 +188,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
           <span className="brand-mark" aria-hidden="true"><Shield /></span>
         </Link>
         <nav className="rail-nav" aria-label="Main navigation">
+          <Link className={pathname === '/dashboard' ? 'rail-link active' : 'rail-link'} href="/dashboard" aria-label="Dashboard" title="Dashboard"><LayoutDashboard /></Link>
           <Link className={pathname.startsWith('/chats') ? 'rail-link active' : 'rail-link'} href="/chats" aria-label="Chats" title="Chats"><MessageCircle /></Link>
           <Link className={pathname.startsWith('/search') ? 'rail-link active' : 'rail-link'} href="/search" aria-label="Search people" title="Search people"><Search /></Link>
           <Link className={pathname.startsWith('/groups') ? 'rail-link active' : 'rail-link'} href="/groups" aria-label="Groups" title="Groups"><UsersRound /></Link>
@@ -180,43 +213,21 @@ export default function MainLayout({ children }: { children: ReactNode }) {
           <div className="list-heading">
             <div><h1>Messages</h1><p>Your conversations, kept private.</p></div>
             <div className="list-heading-actions">
-              <button className="icon-button" type="button" aria-label="Notifications"><Bell /></button>
-              <Link className="icon-button" href="/groups/new" aria-label="Create a group"><Plus /></Link>
+              <Link className="icon-button" href="/search" aria-label="Start a conversation"><Search /></Link>
             </div>
           </div>
           <label className="conversation-search">
             <Search aria-hidden="true" />
             <span className="sr-only">Search conversations</span>
-            <input type="search" placeholder="Search conversations" />
+            <input type="search" placeholder="Search conversations" value={conversationQuery} onChange={(event) => setConversationQuery(event.target.value)} />
           </label>
           <nav className="conversation-nav" aria-label="Conversations">
-            {conversationError && <p className="state-message" role="alert">{conversationError}</p>}
-            {conversations.map((conversation) => (
-              <Link
-                className={pathname === `/chats/${conversation.id}` ? 'conversation active' : 'conversation'}
-                href={`/chats/${conversation.id}`}
-                key={conversation.id}
-              >
-                <span className={`avatar ${conversation.group ? 'group-avatar' : ''}`}>
-                  {conversation.name.slice(0, 2).toUpperCase()}
-                  {conversation.otherUserId && presence[conversation.otherUserId] && (
-                    <span className="online-dot" aria-label="Online" />
-                  )}
-                </span>
-                <span className="conversation-copy">
-                  <span className="conversation-topline">
-                    <span className="conversation-name">{conversation.name}</span>
-                    <time className="conversation-time">
-                      {conversation.preview === 'Start a conversation' ? '' : 'Recent'}
-                    </time>
-                  </span>
-                  <span className="conversation-preview">{conversation.preview}</span>
-                </span>
-              </Link>
-            ))}
-            {!conversationError && conversations.length === 0 && (
-              <p className="state-message">No conversations yet. Find someone to start one.</p>
-            )}
+            {visibleConversations.map((conversation) => <Link className={pathname === `/chats/${conversation.id}` ? 'conversation active' : 'conversation'} href={`/chats/${encodeURIComponent(conversation.id)}`} key={conversation.id}>
+              <span className={`avatar ${conversation.group ? 'group-avatar' : ''}`} aria-hidden="true"><img src={`/api/users/${encodeURIComponent(conversation.userId)}/avatar`} alt="" onError={(event) => { event.currentTarget.remove(); }} />{conversation.name.slice(0, 2).toUpperCase()}{conversation.otherUserId && presence[conversation.otherUserId] && <span className="online-dot" aria-label="Online" />}</span>
+              <span className="conversation-copy"><span className="conversation-topline"><span className="conversation-name">{conversation.name}</span><time className="conversation-time">{new Date(conversation.lastMessageAt).toLocaleDateString()}</time></span><span className="conversation-preview">{conversation.preview || 'No messages yet'}</span></span>
+              {conversation.unread > 0 && <span className="conversation-end"><span className="unread-badge" aria-label={`${conversation.unread} unread messages`}>{conversation.unread}</span></span>}
+            </Link>)}
+            {!visibleConversations.length && <div className="conversation-empty"><MessageCircle aria-hidden="true" /><p>{conversationError ? 'Could not load conversations.' : conversationQuery ? 'No conversations match your search.' : 'Your conversations will appear here.'}</p>{conversationError ? <button className="text-button" type="button" onClick={() => getConversations().then((items) => { setConversations(items); setConversationError(false); }).catch(() => setConversationError(true))}>Try again</button> : !conversationQuery && <Link href="/search">Find people</Link>}</div>}
           </nav>
         </aside>
       )}
