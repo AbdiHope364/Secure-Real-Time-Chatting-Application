@@ -245,15 +245,19 @@ export default function ConversationPage() {
     }, 2_000);
   }
 
+  useEffect(() => {
+    return () => {
+      if (typingTimer.current !== undefined) {
+        window.clearTimeout(typingTimer.current);
+      }
+    };
+  }, []);
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       sendMessage();
     }
-
-    useEffect(() => () => {
-      if (typingTimer.current !== undefined) window.clearTimeout(typingTimer.current);
-    }, []);
   }
 
   async function submitConversationReport(event: FormEvent<HTMLFormElement>) {

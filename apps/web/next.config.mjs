@@ -93,6 +93,14 @@ const nextConfig = {
         source: "/api/:path*",
         destination: `${internalApiUrl}/api/:path*`,
       },
+      {
+        source: "/socket.io",
+        destination: `${internalApiUrl}/socket.io`,
+      },
+      {
+        source: "/socket.io/:path*",
+        destination: `${internalApiUrl}/socket.io/:path*`,
+      },
     ];
   },
 };
