@@ -58,6 +58,7 @@ type ConversationSummary = {
   otherUserId: string | null;
   memberCount: number;
   updatedAt: string;
+  unread: number;
   lastMessage: {
     id: string;
     content: string;
@@ -87,7 +88,7 @@ export async function getConversations(): Promise<Conversation[]> {
     userId: conversation.otherUserId ?? conversation.id,
     preview: conversation.lastMessage?.content ?? "Start a conversation",
     lastMessageAt: conversation.lastMessage?.sentAt ?? conversation.updatedAt,
-    unread: 0,
+    unread: conversation.unread ?? 0,
     online: false,
     group: conversation.type === "GROUP",
     memberCount: conversation.memberCount,

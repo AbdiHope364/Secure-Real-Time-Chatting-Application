@@ -113,53 +113,68 @@ export class ConversationsService {
   }
 
   async listForUser(userId: string) {
-    const memberships = await this.db.conversationMember.findMany({
-      where: { userId, leftAt: null },
-      include: {
-        conversation: {
-          include: {
-            members: {
-              where: { leftAt: null },
-              include: { user: { select: { id: true, username: true } } },
-            },
-            messages: {
-              take: 1,
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              include: { sender: { select: { id: true, username: true } } },
-            },
+  const memberships = await this.db.conversationMember.findMany({
+    where: { userId, leftAt: null },
+    include: {
+      conversation: {
+        include: {
+          members: {
+            where: { leftAt: null },
+            include: { user: { select: { id: true, username: true } } },
+          },
+          messages: {
+            take: 1,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            include: { sender: { select: { id: true, username: true } } },
           },
         },
       },
-      orderBy: { joinedAt: "desc" },
-    });
+    },
+    orderBy: { joinedAt: "desc" },
+  });
 
-    return memberships.map(({ conversation, role }) => {
-      const otherMember = conversation.members.find((member) => member.userId !== userId);
-      const lastMessage = conversation.messages[0];
-      return {
-        id: conversation.id,
-        type: conversation.type,
-        name: conversation.type === ConversationType.GROUP
-          ? conversation.name ?? "Group"
-          : otherMember?.user.username ?? "Deleted account",
-        otherUserId: conversation.type === ConversationType.DIRECT
-          ? otherMember?.userId ?? null
-          : null,
-        memberCount: conversation.members.length,
-        role,
-        updatedAt: conversation.updatedAt,
-        lastMessage: lastMessage
-          ? {
-              id: lastMessage.id,
-              content: lastMessage.content,
-              sentAt: lastMessage.createdAt,
-              sender: lastMessage.sender?.username ?? "Deleted account",
-            }
-          : null,
-      };
-    });
-  }
+  const unreadGroups = await this.db.messageReceipt.groupBy({
+    by: ["conversationId"],
+    where: {
+      userId,
+      readAt: null,
+      message: { senderId: { not: userId } },
+    },
+    _count: { _all: true },
+  });
 
+  const unreadCounts = new Map(
+    unreadGroups.map((group) => [group.conversationId, group._count._all]),
+  );
+
+  return memberships.map(({ conversation, role }) => {
+    const otherMember = conversation.members.find((member) => member.userId !== userId);
+    const lastMessage = conversation.messages[0];
+
+    return {
+      id: conversation.id,
+      type: conversation.type,
+      name: conversation.type === ConversationType.GROUP
+        ? conversation.name ?? "Group"
+        : otherMember?.user.username ?? "Deleted account",
+      otherUserId: conversation.type === ConversationType.DIRECT
+        ? otherMember?.userId ?? null
+        : null,
+      memberCount: conversation.members.length,
+      role,
+      updatedAt: conversation.updatedAt,
+      unread: unreadCounts.get(conversation.id) ?? 0,
+      lastMessage: lastMessage
+        ? {
+            id: lastMessage.id,
+            content: lastMessage.content,
+            sentAt: lastMessage.createdAt,
+            sender: lastMessage.sender?.username ?? "Deleted account",
+          }
+        : null,
+    };
+  });
+}
   async getMessages(userId: string, conversationId: string, before?: string, limit = DEFAULT_MESSAGE_PAGE_SIZE) {
     await this.requireActiveMember(userId, conversationId);
 
@@ -376,7 +391,7 @@ export class ConversationsService {
       where: { messageId, userId, readAt: null },
       data: {
         deliveredAt: receipt.deliveredAt ?? now,
-        ...(readReceiptsEnabled ? { readAt: now } : {}),
+        readAt: now,
       },
     });
     return {

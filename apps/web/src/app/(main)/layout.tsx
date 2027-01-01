@@ -59,6 +59,7 @@ export default function MainLayout({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [conversationQuery, setConversationQuery] = useState('');
   const [conversationError, setConversationError] = useState(false);
+  const [notification, setNotification] = useState<{ conversationId: string; sender: string; content: string } | null>(null);
   const [presence, setPresence] = useState<Record<string, boolean>>({});
   const isConversation = pathname.startsWith('/chats/');
   const isChatSection = pathname === '/chats' || isConversation;
@@ -104,6 +105,12 @@ export default function MainLayout({ children }: { children: ReactNode }) {
     return () => { active = false; window.clearInterval(timer); };
   }, [isAdminUser, pathname, session]);
 
+  useEffect(() => {
+    if (!notification) return;
+    const timer = window.setTimeout(() => setNotification(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notification]);
+
   const visibleConversations = useMemo(() => conversations.filter((conversation) =>
     `${conversation.name} ${conversation.username} ${conversation.preview}`.toLowerCase().includes(conversationQuery.toLowerCase())), [conversationQuery, conversations]);
 
@@ -120,12 +127,24 @@ export default function MainLayout({ children }: { children: ReactNode }) {
       void loadConversations();
     };
 
+    const handleNewMessage = (message: { conversationId: string; sender: string; content: string; own: boolean }) => {
+      void loadConversations();
+      if (message.own || pathname === `/chats/${message.conversationId}`) return;
+      setNotification({
+        conversationId: message.conversationId,
+        sender: message.sender,
+        content: message.content,
+      });
+    };
+
     socket.on(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
     socket.on(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
+    socket.on(SOCKET_EVENTS.MESSAGE_NEW, handleNewMessage);
 
     return () => {
       socket.off(SOCKET_EVENTS.PRESENCE_UPDATE, updatePresence);
       socket.off(SOCKET_EVENTS.CONVERSATION_UPDATED, refreshConversations);
+      socket.off(SOCKET_EVENTS.MESSAGE_NEW, handleNewMessage);
     };
   }, [isAdminUser, loadConversations, socket]);
 
@@ -221,6 +240,21 @@ export default function MainLayout({ children }: { children: ReactNode }) {
       )}
 
       <section className="main-panel">{children}</section>
+      {notification && (
+        <button
+          className="toast"
+          type="button"
+          onClick={() => {
+            const conversationId = notification.conversationId;
+            setNotification(null);
+            router.push(`/chats/${encodeURIComponent(conversationId)}`);
+          }}
+          aria-label={`New message from ${notification.sender}. Open conversation`}
+        >
+          <MessageCircle aria-hidden="true" />
+          <span><strong>{notification.sender}</strong>: {notification.content.slice(0, 90)}</span>
+        </button>
+      )}
       <MobileNav pathname={pathname} role={session.role} />
     </div>
   );
