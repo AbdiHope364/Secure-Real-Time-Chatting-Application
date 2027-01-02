@@ -34,11 +34,24 @@ test('requires login', async () => {
     expect(res.status).toBe(401);
 });
 
-test('rejects a short search', async () => {
+test('returns the default user list for a short search', async () => {
     const { app, findMany } = setup();
     const res = await request(app).get('/api/users/search?q=ab').set('Cookie', `${env.SESSION_COOKIE_NAME}=me`);
-    expect(res.status).toBe(400);
-    expect(findMany).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([{ id: 'other', username: 'abel' }]);
+    expect(findMany).toHaveBeenCalledOnce();
+
+    const [call] = findMany.mock.calls;
+    expect(call?.[0].where).not.toHaveProperty('OR');
+    expect(call?.[0].take).toBe(50);
+});
+
+test('returns the default user list when no query is supplied', async () => {
+    const { app, findMany } = setup();
+    const res = await request(app).get('/api/users/search').set('Cookie', `${env.SESSION_COOKIE_NAME}=me`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([{ id: 'other', username: 'abel' }]);
+    expect(findMany).toHaveBeenCalledOnce();
 });
 
 test('returns no email or hidden name', async () => {
@@ -55,5 +68,6 @@ test('excludes blocked users and requires opt-in for names', async () => {
     if (!findManyCall) throw new Error("Expected user search to query the database");
     const { where } = findManyCall[0];
     expect(where.id.notIn).toEqual(['me', 'blocked']);
+    expect(where.role).toEqual({ not: 'ADMIN' });
     expect(where.OR[1].privacy).toEqual({ is: { searchableByName: true } });
 });

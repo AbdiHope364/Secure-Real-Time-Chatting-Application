@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Flag, Search, ShieldCheck, UserRoundSearch, X } from 'lucide-react';
 import { apiFetch, createDirectConversation } from '../../../lib/api';
+import { submitReport, type ReportCategory } from '../../../lib/admin-api';
 
 type FoundUser = { id: string; username: string; fullName?: string };
 
@@ -16,45 +17,98 @@ export default function SearchPage() {
   const [error, setError] = useState('');
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [reportUser, setReportUser] = useState<FoundUser | null>(null);
+  const [reportCategory, setReportCategory] = useState<ReportCategory>('HARASSMENT');
+  const [reportDetails, setReportDetails] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
   const [toast, setToast] = useState('');
   const [startingConversation, setStartingConversation] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const requestId = useRef(0);
 
-  async function search(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
+  useEffect(() => {
+    const currentRequest = ++requestId.current;
     const text = query.trim();
-    setUsers([]);
-    setSearched(true);
-    setError('');
-    if (text.length < 3) {
-      setError('Enter at least 3 characters to search.');
-      return;
-    }
 
     setLoading(true);
-    try {
-      const response = await apiFetch(`/api/users/search?q=${encodeURIComponent(text)}`);
-      if (!response.ok) {
-        setError(response.status === 429 ? 'Too many searches. Please wait a minute and try again.' : 'Search failed. Please try again.');
-        return;
+    setError('');
+    setSearched(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const endpoint = text.length >= 3
+          ? `/api/users/search?q=${encodeURIComponent(text)}`
+          : '/api/users/search';
+
+        const response = await apiFetch(endpoint);
+
+        if (currentRequest !== requestId.current) return;
+
+        if (!response.ok) {
+          setError(
+            response.status === 429
+              ? 'Too many searches. Please wait a minute and try again.'
+              : 'Search failed. Please try again.'
+          );
+          setUsers([]);
+          return;
+        }
+
+        setUsers(await response.json() as FoundUser[]);
+      } catch {
+        if (currentRequest === requestId.current) {
+          setError('We couldn’t load people. Check your connection and try again.');
+          setUsers([]);
+        }
+      } finally {
+        if (currentRequest === requestId.current) {
+          setLoading(false);
+        }
       }
-      setUsers(await response.json() as FoundUser[]);
-    } catch {
-      setError('We couldn’t complete your search. Check your connection and try again.');
-    } finally {
-      setLoading(false);
-    }
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [query, refreshKey]);
+
+  function search(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    setRefreshKey((current) => current + 1);
   }
 
   async function messageUser(userId: string) {
+    if (startingConversation) return;
     setStartingConversation(userId);
     try {
       const conversationId = await createDirectConversation(userId);
-      router.push(`/chats/${conversationId}`);
-    } catch {
-      setToast('Could not start a conversation. Please try again.');
-      window.setTimeout(() => setToast(''), 2600);
+      router.push(`/chats/${encodeURIComponent(conversationId)}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not start a conversation. Please try again.';
+      setToast(message);
+      window.setTimeout(() => setToast(''), 3200);
     } finally {
       setStartingConversation('');
+    }
+  }
+
+  async function submitUserReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reportUser || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      await submitReport({
+        targetType: 'USER',
+        targetUserId: reportUser.id,
+        category: reportCategory,
+        details: reportDetails.trim() || undefined,
+      });
+      setReportUser(null);
+      setReportDetails('');
+      setToast(`Report submitted for @${reportUser.username}.`);
+      window.setTimeout(() => setToast(''), 2800);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not submit report.');
+      window.setTimeout(() => setToast(''), 2800);
+    } finally {
+      setSubmittingReport(false);
     }
   }
 
@@ -71,12 +125,12 @@ export default function SearchPage() {
         <header className="page-heading">
           <div>          <h1>Find people</h1><p>Search by name or username. We’ll never reveal someone’s email.</p></div>
         </header>
-        <div className="inline-alert preview-alert"><ShieldCheck aria-hidden="true" /><span>You can start a private conversation with anyone who appears in your search results. Blocking and reporting are previews.</span></div>
+        <div className="inline-alert preview-alert"><ShieldCheck aria-hidden="true" /><span>You can start a private conversation or submit a live moderation report. Blocking remains a local preview.</span></div>
         <form className="search-form" onSubmit={search}>
           <label className="conversation-search">
             <Search aria-hidden="true" />
             <span className="sr-only">Search by name or username</span>
-            <input type="search" maxLength={50} placeholder="Name or username" value={query} onChange={(event) => { setQuery(event.target.value); setError(''); }} />
+            <input type="search" maxLength={50} placeholder="Name or username" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
           <button className="button-primary" type="submit" disabled={loading}><Search aria-hidden="true" />{loading ? 'Searching…' : 'Search'}</button>
         </form>
@@ -86,14 +140,14 @@ export default function SearchPage() {
           {!loading && error && (
             <div className="empty-state" role="alert">
               <span className="empty-state-icon"><AlertCircle /></span><h2>We couldn’t search right now</h2><p>{error}</p>
-              {query.trim().length >= 3 && <button className="button-secondary" type="button" onClick={() => void search()}>Try again</button>}
+              {query.trim().length >= 3 && <button className="button-secondary" type="button" onClick={() => search()}>Try again</button>}
             </div>
           )}
           {!loading && !error && !users.length && (
             <div className="empty-state">
               <span className="empty-state-icon"><UserRoundSearch /></span>
               <h2>{searched ? 'No people found' : 'Find someone to talk to'}</h2>
-              <p>{searched ? 'Try another name or an exact username.' : 'Search by name or username to start a new conversation.'}</p>
+              <p>{searched ? 'Try another name or an exact username.' : 'Showing people automatically. Type at least 3 characters to search by name or username.'}</p>
             </div>
           )}
           {!loading && !error && users.length > 0 && (
@@ -120,11 +174,41 @@ export default function SearchPage() {
       {reportUser && (
         <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setReportUser(null); }}>
           <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="report-user-title">
-            <div className="dialog-header"><div><h2 id="report-user-title">Report @{reportUser.username}</h2><p>Our moderation team reviews every report.</p></div><button className="icon-button" aria-label="Close dialog" onClick={() => setReportUser(null)}><X aria-hidden="true" /></button></div>
-            <label className="field">Reason<select className="form-select"><option>Harassment or bullying</option><option>Spam</option><option>Inappropriate profile</option><option>Something else</option></select></label>
-            <label className="field">Additional details (optional)<textarea maxLength={500} placeholder="Tell us a little more." /></label>
-            <p className="preview-disclaimer">Reporting is not connected to the moderation service yet.</p>
-            <div className="dialog-actions"><button className="button-secondary" onClick={() => setReportUser(null)}>Cancel</button><button className="button-primary" onClick={() => { setReportUser(null); setToast('Report preview submitted. No live report was sent.'); window.setTimeout(() => setToast(''), 2600); }}>Submit report</button></div>
+            <div className="dialog-header">
+              <div><h2 id="report-user-title">Report @{reportUser.username}</h2><p>Our moderation team reviews every report.</p></div>
+              <button className="icon-button" type="button" aria-label="Close dialog" onClick={() => setReportUser(null)}><X aria-hidden="true" /></button>
+            </div>
+            <form onSubmit={(event) => void submitUserReport(event)}>
+              <label className="field">
+                Reason
+                <select
+                  className="form-select"
+                  value={reportCategory}
+                  onChange={(event) => setReportCategory(event.target.value as ReportCategory)}
+                >
+                  <option value="HARASSMENT">Harassment or bullying</option>
+                  <option value="SPAM">Spam</option>
+                  <option value="INAPPROPRIATE_CONTENT">Inappropriate profile</option>
+                  <option value="IMPERSONATION">Impersonation</option>
+                  <option value="OTHER">Something else</option>
+                </select>
+              </label>
+              <label className="field">
+                Additional details (optional)
+                <textarea
+                  maxLength={500}
+                  value={reportDetails}
+                  onChange={(event) => setReportDetails(event.target.value)}
+                  placeholder="Tell us a little more."
+                />
+              </label>
+              <div className="dialog-actions">
+                <button className="button-secondary" type="button" onClick={() => setReportUser(null)}>Cancel</button>
+                <button className="button-primary" type="submit" disabled={submittingReport}>
+                  {submittingReport ? 'Submitting…' : 'Submit report'}
+                </button>
+              </div>
+            </form>
           </section>
         </div>
       )}

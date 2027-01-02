@@ -16,3 +16,8 @@ storage/
 coverage
 .DS_Store
 storage/
+.vercel
+.env
+.env.*
+!.env.example
+!.env.production.example

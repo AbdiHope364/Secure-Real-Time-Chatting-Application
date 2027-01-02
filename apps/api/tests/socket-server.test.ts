@@ -63,13 +63,13 @@ async function createRealtimeFixture() {
   const address = server.address() as AddressInfo;
   const url = `http://127.0.0.1:${address.port}`;
 
-  function connect(cookie?: string, reconnection = false) {
+  function connect(cookie?: string, reconnection = false, origin: string | undefined = env.APP_ORIGIN) {
     return createSocketClient(url, {
       path: "/socket.io",
       transports: ["websocket"],
       reconnection,
       extraHeaders: {
-        Origin: env.APP_ORIGIN,
+        ...(origin ? { Origin: origin } : {}),
         ...(cookie ? { Cookie: `${env.SESSION_COOKIE_NAME}=${cookie}` } : {}),
       },
     });
@@ -135,6 +135,29 @@ describe("authenticated Socket.IO", () => {
     const disconnected = new Promise<void>((resolve) => socket.once("disconnect", () => resolve()));
     fixture.revoke({ kind: "session", sessionId: "session-id" });
     await disconnected;
+  });
+
+  test("accepts a missing Origin but rejects a foreign Origin", async () => {
+    const fixture = await createRealtimeFixture();
+    closeRealtime = fixture.realtime.close;
+
+    const sameOriginSocket = fixture.connect("valid-token", false, undefined);
+    sockets.push(sameOriginSocket);
+    await waitForConnect(sameOriginSocket);
+
+    expect(fixture.authService.validateSession).toHaveBeenCalledWith("valid-token");
+
+    const foreignOriginSocket = fixture.connect(
+      "valid-token",
+      false,
+      "https://attacker.example",
+    );
+    sockets.push(foreignOriginSocket);
+
+    await expect(new Promise<void>((resolve, reject) => {
+      foreignOriginSocket.once("connect", resolve);
+      foreignOriginSocket.once("connect_error", reject);
+    })).rejects.toBeInstanceOf(Error);
   });
 
   test("keeps presence online until the user's last socket disconnects", async () => {

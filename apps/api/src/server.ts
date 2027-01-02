@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
-import { createApp } from "./app";
-import { createAuthService } from "./app";
 import { env } from "./config/env";
+import { createApp, createAuthService } from "./app";
 import { disconnectDatabase, prisma } from "@securechat/database";
 import { ConversationsService } from "./modules/conversations/conversations.service";
 import { attachSocketServer } from "./socket/socket-server";

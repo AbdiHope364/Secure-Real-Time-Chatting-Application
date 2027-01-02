@@ -123,12 +123,16 @@ export default function RegisterPage() {
       }
       if (response.status === 400) {
         setMessage('Please review the registration details and try again.');
+      } else if (response.status === 403) {
+        setMessage('New account registrations are currently closed.');
       } else if (response.status === 409) {
         setMessage(
           'That username or email is unavailable. Please choose different details.'
         );
       } else if (response.status === 429) {
         setMessage('Too many registration attempts. Please try again later.');
+      } else if (response.status === 503) {
+        setMessage('Registration is temporarily unavailable during platform maintenance.');
       } else {
         setMessage('We could not create your account. Please try again later.');
       }
