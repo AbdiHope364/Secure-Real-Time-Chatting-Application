@@ -60,7 +60,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    if (!session) {
+    if (!session || session.role === 'ADMIN') {
       setSocket(null);
       setConnected(false);
       return;
@@ -68,6 +68,8 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     const client = io({
       path: '/socket.io',
+      addTrailingSlash: false,
+      transports: ['polling'],
       withCredentials: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -86,7 +88,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setConnected(false);
       setSocket(null);
     };
-  }, [session?.sessionId]);
+  }, [session?.role, session?.sessionId]);
 
   const value = useMemo(() => ({ socket, connected }), [connected, socket]);
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;

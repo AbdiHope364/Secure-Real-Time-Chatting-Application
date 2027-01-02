@@ -56,6 +56,13 @@ function sendConversationError(error: unknown, res: import("express").Response, 
 export function conversationsRouter(service: ConversationsService, authService: AuthService) {
   const router = Router();
   router.use(authenticate(authService));
+  router.use((req, res, next) => {
+    if (req.auth?.role === "ADMIN") {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    next();
+  });
 
   router.get("/", async (req, res, next) => {
     try {

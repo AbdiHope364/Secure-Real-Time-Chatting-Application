@@ -3,6 +3,7 @@ import {
   ConversationRole,
   ConversationType,
   Prisma,
+  UserRole,
   type PrismaClient,
 } from "@prisma/client";
 import { publishConversationChange } from "./conversation-events";
@@ -24,6 +25,18 @@ function directKey(firstUserId: string, secondUserId: string) {
 export class ConversationsService {
   constructor(private readonly db: PrismaClient) {}
 
+  private async getMaxGroupMembers(): Promise<number> {
+    try {
+      const setting = await (this.db as Partial<PrismaClient>).platformSetting?.findUnique?.({
+        where: { id: "default" },
+        select: { maxGroupMembers: true },
+      });
+      return setting?.maxGroupMembers ?? MAX_GROUP_MEMBERS;
+    } catch {
+      return MAX_GROUP_MEMBERS;
+    }
+  }
+
   async createDirect(userId: string, otherUserId: string) {
     if (userId === otherUserId) throw new InvalidConversationError();
 
@@ -31,6 +44,7 @@ export class ConversationsService {
       where: {
         id: { in: [userId, otherUserId] },
         accountStatus: AccountStatus.ACTIVE,
+        role: { not: UserRole.ADMIN },
       },
       select: { id: true },
     });
@@ -60,12 +74,17 @@ export class ConversationsService {
 
   async createGroup(userId: string, name: string, memberIds: string[]) {
     const allMemberIds = [...new Set([userId, ...memberIds])];
-    if (allMemberIds.length < 2 || allMemberIds.length > MAX_GROUP_MEMBERS) {
+    const maxGroupMembers = await this.getMaxGroupMembers();
+    if (allMemberIds.length < 2 || allMemberIds.length > maxGroupMembers) {
       throw new InvalidConversationError();
     }
 
     const activeUsers = await this.db.user.findMany({
-      where: { id: { in: allMemberIds }, accountStatus: AccountStatus.ACTIVE },
+      where: {
+        id: { in: allMemberIds },
+        accountStatus: AccountStatus.ACTIVE,
+        role: { not: UserRole.ADMIN },
+      },
       select: { id: true },
     });
     if (activeUsers.length !== allMemberIds.length) throw new ConversationNotFoundError();
@@ -94,53 +113,68 @@ export class ConversationsService {
   }
 
   async listForUser(userId: string) {
-    const memberships = await this.db.conversationMember.findMany({
-      where: { userId, leftAt: null },
-      include: {
-        conversation: {
-          include: {
-            members: {
-              where: { leftAt: null },
-              include: { user: { select: { id: true, username: true } } },
-            },
-            messages: {
-              take: 1,
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              include: { sender: { select: { id: true, username: true } } },
-            },
+  const memberships = await this.db.conversationMember.findMany({
+    where: { userId, leftAt: null },
+    include: {
+      conversation: {
+        include: {
+          members: {
+            where: { leftAt: null },
+            include: { user: { select: { id: true, username: true } } },
+          },
+          messages: {
+            take: 1,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            include: { sender: { select: { id: true, username: true } } },
           },
         },
       },
-      orderBy: { joinedAt: "desc" },
-    });
+    },
+    orderBy: { joinedAt: "desc" },
+  });
 
-    return memberships.map(({ conversation, role }) => {
-      const otherMember = conversation.members.find((member) => member.userId !== userId);
-      const lastMessage = conversation.messages[0];
-      return {
-        id: conversation.id,
-        type: conversation.type,
-        name: conversation.type === ConversationType.GROUP
-          ? conversation.name ?? "Group"
-          : otherMember?.user.username ?? "Deleted account",
-        otherUserId: conversation.type === ConversationType.DIRECT
-          ? otherMember?.userId ?? null
-          : null,
-        memberCount: conversation.members.length,
-        role,
-        updatedAt: conversation.updatedAt,
-        lastMessage: lastMessage
-          ? {
-              id: lastMessage.id,
-              content: lastMessage.content,
-              sentAt: lastMessage.createdAt,
-              sender: lastMessage.sender?.username ?? "Deleted account",
-            }
-          : null,
-      };
-    });
-  }
+  const unreadGroups = await this.db.messageReceipt.groupBy({
+    by: ["conversationId"],
+    where: {
+      userId,
+      readAt: null,
+      message: { senderId: { not: userId } },
+    },
+    _count: { _all: true },
+  });
 
+  const unreadCounts = new Map(
+    unreadGroups.map((group) => [group.conversationId, group._count._all]),
+  );
+
+  return memberships.map(({ conversation, role }) => {
+    const otherMember = conversation.members.find((member) => member.userId !== userId);
+    const lastMessage = conversation.messages[0];
+
+    return {
+      id: conversation.id,
+      type: conversation.type,
+      name: conversation.type === ConversationType.GROUP
+        ? conversation.name ?? "Group"
+        : otherMember?.user.username ?? "Deleted account",
+      otherUserId: conversation.type === ConversationType.DIRECT
+        ? otherMember?.userId ?? null
+        : null,
+      memberCount: conversation.members.length,
+      role,
+      updatedAt: conversation.updatedAt,
+      unread: unreadCounts.get(conversation.id) ?? 0,
+      lastMessage: lastMessage
+        ? {
+            id: lastMessage.id,
+            content: lastMessage.content,
+            sentAt: lastMessage.createdAt,
+            sender: lastMessage.sender?.username ?? "Deleted account",
+          }
+        : null,
+    };
+  });
+}
   async getMessages(userId: string, conversationId: string, before?: string, limit = DEFAULT_MESSAGE_PAGE_SIZE) {
     await this.requireActiveMember(userId, conversationId);
 
@@ -357,7 +391,7 @@ export class ConversationsService {
       where: { messageId, userId, readAt: null },
       data: {
         deliveredAt: receipt.deliveredAt ?? now,
-        ...(readReceiptsEnabled ? { readAt: now } : {}),
+        readAt: now,
       },
     });
     return {
@@ -369,10 +403,11 @@ export class ConversationsService {
   }
 
   async addGroupMember(actorId: string, conversationId: string, userId: string) {
+    const maxGroupMembers = await this.getMaxGroupMembers();
     await this.withSerializableTransaction(async (tx) => {
       await this.requireGroupAdmin(actorId, conversationId, tx);
       const user = await tx.user.findFirst({
-        where: { id: userId, accountStatus: AccountStatus.ACTIVE },
+        where: { id: userId, accountStatus: AccountStatus.ACTIVE, role: { not: UserRole.ADMIN } },
         select: { id: true },
       });
       if (!user) throw new ConversationNotFoundError();
@@ -380,7 +415,7 @@ export class ConversationsService {
       const activeMemberCount = await tx.conversationMember.count({
         where: { conversationId, leftAt: null },
       });
-      if (activeMemberCount >= MAX_GROUP_MEMBERS) throw new GroupMemberLimitError();
+      if (activeMemberCount >= maxGroupMembers) throw new GroupMemberLimitError();
 
       const existing = await tx.conversationMember.findUnique({
         where: { conversationId_userId: { conversationId, userId } },

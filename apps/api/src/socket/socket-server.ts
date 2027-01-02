@@ -119,9 +119,10 @@ export function attachSocketServer(
 ) {
   const io: RealtimeIO = new Server(httpServer, {
     path: "/socket.io",
+    addTrailingSlash: false,
     cors: { origin: env.APP_ORIGIN, credentials: true },
     allowRequest: (request, callback) => {
-      callback(null, request.headers.origin === env.APP_ORIGIN);
+      callback(null, !request.headers.origin || request.headers.origin === env.APP_ORIGIN);
     },
   });
 
@@ -133,7 +134,7 @@ export function attachSocketServer(
     }
 
     void authService.validateSession(token).then((session) => {
-      if (!session) {
+      if (!session || session.role === "ADMIN") {
         next(new Error("Authentication required"));
         return;
       }

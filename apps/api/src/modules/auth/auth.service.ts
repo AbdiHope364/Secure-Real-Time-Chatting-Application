@@ -1,4 +1,4 @@
-import { AccountStatus, Prisma, type PrismaClient } from "@prisma/client";
+import { AccountStatus, Prisma, UserRole, type PrismaClient } from "@prisma/client";
 import { env } from "../../config/env";
 import { type AccountDeletionNotificationDelivery, UnconfiguredAccountDeletionNotificationDelivery } from "./account-deletion-notification.delivery";
 import { hashPassword, verifyPassword } from "./password.service";
@@ -16,6 +16,7 @@ export type AuthenticatedSession = {
   sessionId: string;
   userId: string;
   username: string;
+  role: UserRole;
   expiresAt: Date;
 };
 
@@ -82,6 +83,14 @@ export class AuthService {
 
   private notifySessionRevoked(event: SessionRevocationEvent) {
     for (const listener of this.sessionRevocationListeners) listener(event);
+  }
+
+  disconnectUserSessions(userId: string) {
+    this.notifySessionRevoked({ kind: "user", userId });
+  }
+
+  disconnectSession(sessionId: string) {
+    this.notifySessionRevoked({ kind: "session", sessionId });
   }
 
   async register(input: RegistrationInput) {
@@ -167,7 +176,7 @@ export class AuthService {
   async validateSession(token: string): Promise<AuthenticatedSession | null> {
     const session = await this.db.session.findUnique({
       where: { tokenHash: prismaBytes(hashToken(token)) },
-      include: { user: { select: { id: true, username: true, accountStatus: true } } },
+      include: { user: { select: { id: true, username: true, role: true, accountStatus: true } } },
     });
 
     if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.accountStatus !== AccountStatus.ACTIVE) return null;
@@ -178,7 +187,7 @@ export class AuthService {
   async validateSessionById(sessionId: string): Promise<AuthenticatedSession | null> {
     const session = await this.db.session.findUnique({
       where: { id: sessionId },
-      include: { user: { select: { id: true, username: true, accountStatus: true } } },
+      include: { user: { select: { id: true, username: true, role: true, accountStatus: true } } },
     });
     if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.accountStatus !== AccountStatus.ACTIVE) return null;
 
@@ -190,7 +199,7 @@ export class AuthService {
     userId: string;
     expiresAt: Date;
     lastSeenAt: Date;
-    user: { id: string; username: string };
+    user: { id: string; username: string; role?: UserRole };
   }): Promise<AuthenticatedSession> {
     if (session.lastSeenAt.getTime() < Date.now() - 5 * 60 * 1000) {
       await this.db.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date() } });
@@ -200,6 +209,7 @@ export class AuthService {
       sessionId: session.id,
       userId: session.user.id,
       username: session.user.username,
+      role: session.user.role ?? UserRole.USER,
       expiresAt: session.expiresAt,
     };
   }
@@ -285,7 +295,13 @@ export class AuthService {
 
         try {
           await this.passwordResetDelivery.deliver({ email: user.email, token, expiresAt });
-        } catch {
+        } catch (error) {
+          console.error("Password-reset email delivery failed:", {
+            name: error instanceof Error ? error.name : "UnknownError",
+            code: error && typeof error === "object" && "code" in error
+              ? String(error.code)
+              : undefined,
+          });
           // A token without a delivered secret must never remain usable.
           await this.consumeUndeliveredPasswordResetToken(reset.id);
         }
@@ -373,9 +389,18 @@ export class AuthService {
           data: { consumedAt: new Date() },
         });
         if (invalidated.count === 1) return;
-      } catch {
-        // Retry a bounded number of times. Do not attach the original error,
-        // which could contain provider or database details.
+        console.error("Password-reset token invalidation matched no rows:", {
+          attempt: attempt + 1,
+          count: invalidated.count,
+        });
+      } catch (error) {
+        console.error("Password-reset token invalidation attempt failed:", {
+          attempt: attempt + 1,
+          name: error instanceof Error ? error.name : "UnknownError",
+          code: error && typeof error === "object" && "code" in error
+            ? String(error.code)
+            : undefined,
+        });
       }
     }
 

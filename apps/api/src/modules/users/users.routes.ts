@@ -9,6 +9,7 @@ type UserRecord = {
     id: string;
     username: string;
     fullName: string;
+    role?: string;
     profile: { bio: string | null } | null;
     privacy: { profileVisibility: Audience } | null;
 };
@@ -66,8 +67,10 @@ export function usersRouter(db: UserStore, blockedIds: (userId: string) => Promi
         const userId = req.auth!.userId;
         const id = String(req.params.id);
         const hidden = await blockedIds(userId);
-        const user = hidden.includes(id) ? null : await db.user.findFirst({ where: { id, accountStatus: 'ACTIVE' }, include });
-        if (!user) {
+        const user = hidden.includes(id)
+            ? null
+            : await db.user.findFirst({ where: { id, accountStatus: 'ACTIVE' }, include });
+        if (!user || user.role === 'ADMIN') {
             res.sendStatus(404);
             return;
         }
