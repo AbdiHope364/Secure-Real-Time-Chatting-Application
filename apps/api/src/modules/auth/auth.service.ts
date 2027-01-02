@@ -295,7 +295,13 @@ export class AuthService {
 
         try {
           await this.passwordResetDelivery.deliver({ email: user.email, token, expiresAt });
-        } catch {
+        } catch (error) {
+          console.error("Password-reset email delivery failed:", {
+            name: error instanceof Error ? error.name : "UnknownError",
+            code: error && typeof error === "object" && "code" in error
+              ? String(error.code)
+              : undefined,
+          });
           // A token without a delivered secret must never remain usable.
           await this.consumeUndeliveredPasswordResetToken(reset.id);
         }
@@ -383,9 +389,18 @@ export class AuthService {
           data: { consumedAt: new Date() },
         });
         if (invalidated.count === 1) return;
-      } catch {
-        // Retry a bounded number of times. Do not attach the original error,
-        // which could contain provider or database details.
+        console.error("Password-reset token invalidation matched no rows:", {
+          attempt: attempt + 1,
+          count: invalidated.count,
+        });
+      } catch (error) {
+        console.error("Password-reset token invalidation attempt failed:", {
+          attempt: attempt + 1,
+          name: error instanceof Error ? error.name : "UnknownError",
+          code: error && typeof error === "object" && "code" in error
+            ? String(error.code)
+            : undefined,
+        });
       }
     }
 
