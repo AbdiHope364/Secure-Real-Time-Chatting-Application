@@ -4,11 +4,11 @@ import { requireSameOrigin } from '../../middleware/csrf';
 import type { AuthService } from '../auth/auth.service';
 import { privacyUpdateSchema } from './privacy.schema';
 
-const DEFAULTS = {
-    profileVisibility: 'CONTACTS',
+export const DEFAULT_PRIVACY_SETTINGS = {
+    profileVisibility: 'NOBODY',
     onlineVisibility: 'NOBODY',
     lastSeen: 'NOBODY',
-    messageRequests: 'EVERYONE',
+    messageRequests: 'NOBODY',
     readReceipts: false,
     searchableByName: false,
 };
@@ -31,7 +31,7 @@ export function privacyRouter(db: PrivacyStore, authService: AuthService) {
     router.get('/', async (req, res) => {
         const userId = req.auth!.userId;
         const saved = await db.privacySetting.findUnique({ where: { userId } });
-        res.json(saved ?? DEFAULTS);
+        res.json(saved ?? DEFAULT_PRIVACY_SETTINGS);
     });
 
     router.patch('/', requireSameOrigin, async (req, res) => {

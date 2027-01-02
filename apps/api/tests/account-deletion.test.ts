@@ -12,6 +12,7 @@ describe("AccountDeletionFinalizer", () => {
     const reserveUsername = vi.fn().mockResolvedValue({});
     const deleteSessions = vi.fn().mockResolvedValue({ count: 1 });
     const deleteResetTokens = vi.fn().mockResolvedValue({ count: 1 });
+    const deleteConversations = vi.fn().mockResolvedValue({ count: 1 });
     const deleteProfile = vi.fn().mockResolvedValue({ count: 1 });
     const deletePrivacy = vi.fn().mockResolvedValue({ count: 1 });
     const deleteUser = vi.fn().mockResolvedValue({ count: 1 });
@@ -19,6 +20,7 @@ describe("AccountDeletionFinalizer", () => {
       usernameReservation: { upsert: reserveUsername },
       session: { deleteMany: deleteSessions },
       passwordResetToken: { deleteMany: deleteResetTokens },
+      conversation: { deleteMany: deleteConversations },
       profile: { deleteMany: deleteProfile },
       privacySetting: { deleteMany: deletePrivacy },
       user: {
@@ -47,12 +49,18 @@ describe("AccountDeletionFinalizer", () => {
       where: expect.objectContaining({ id: "user-1", accountStatus: "PENDING_DELETION" }),
       data: expect.objectContaining({ accountStatus: "FINALIZING" }),
     }));
-    const reservation = reserveUsername.mock.calls[0][0];
+    const [reservationCall] = reserveUsername.mock.calls;
+    expect(reservationCall).toBeDefined();
+    if (!reservationCall) throw new Error("Expected username reservation to be upserted");
+    const reservation = reservationCall[0];
     expect(reservation.where).toEqual({ usernameNormalized: "alice" });
     expect(reservation.create.usernameNormalized).toBe("alice");
     expect(reservation.create.expiresAt.getTime()).toBeGreaterThanOrEqual(finalizationStartedAt + 90 * 24 * 60 * 60 * 1000);
     expect(deleteSessions).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deleteResetTokens).toHaveBeenCalledWith({ where: { userId: "user-1" } });
+expect(deleteConversations).toHaveBeenCalledWith({
+  where: { members: { some: { userId: "user-1" } } },
+});
     expect(deleteProfile).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deletePrivacy).toHaveBeenCalledWith({ where: { userId: "user-1" } });
     expect(deleteUser).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "user-1", accountStatus: "FINALIZING", deletionFinalizationClaimId: expect.any(String) }) });
@@ -90,6 +98,7 @@ describe("AccountDeletionFinalizer", () => {
       usernameReservation: { upsert: vi.fn() },
       session: { deleteMany: vi.fn() },
       passwordResetToken: { deleteMany: vi.fn() },
+      conversation: { deleteMany: vi.fn() },
       profile: { deleteMany: vi.fn() },
       privacySetting: { deleteMany: vi.fn() },
     }));

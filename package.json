@@ -1,15 +1,32 @@
 {
   "name": "securechat",
   "private": true,
+  "packageManager": "pnpm@9.15.0",
   "scripts": {
-    "dev": "turbo dev",
-    "build": "turbo build",
-    "lint": "turbo lint",
-    "test": "turbo test",
-    "typecheck": "turbo typecheck"
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "audit": "pnpm audit --audit-level=high",
+    "prepare": "node -e \"if (process.env.NODE_ENV !== 'production') require('child_process').execSync('husky', {stdio:'inherit'})\""
   },
-  "packageManager": "pnpm@9.15.4",
+  "pnpm": {
+    "overrides": {
+      "deepmerge-ts": "8.0.0",
+      "effect": "3.22.1",
+      "mysql2": "3.25.0",
+      "postcss": ">=8.5.18"
+    }
+  },
   "devDependencies": {
-    "turbo": "^2.3.3"
+    "husky": "^9.1.7",
+    "turbo": "^2.3.0",
+    "typescript": "^5.6.0"
+  },
+  "prisma": {
+    "schema": "packages/database/prisma/schema.prisma"
+  },
+  "engines": {
+    "node": ">=22.12.0 <25"
   }
 }

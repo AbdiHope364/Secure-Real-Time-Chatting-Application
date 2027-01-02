@@ -1,6 +1,6 @@
 services:
-  postgres:
-    image: postgres:16-alpine
+  db:
+    image: postgres:16
     environment:
       POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env before starting PostgreSQL}"
       POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env before starting PostgreSQL}"
@@ -8,7 +8,7 @@ services:
     ports:
       - "5434:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
 
 volumes:
-  postgres_data:
+  pgdata:

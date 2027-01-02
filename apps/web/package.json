@@ -3,18 +3,24 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "build": "pnpm --filter @securechat/shared run build && next build",
+    "typecheck": "pnpm --filter @securechat/shared run build && tsc --noEmit"
   },
   "dependencies": {
-    "next": "15",
-    "react": "19",
-    "react-dom": "19"
-  },
-  "devDependencies": {
+    "@next/env": "^15.5.31",
+    "@securechat/shared": "workspace:*",
+    "@tailwindcss/postcss": "4.3.5",
     "@types/react": "19",
     "@types/react-dom": "19",
-    "typescript": "5"
+    "lucide-react": "^1.96.0",
+    "next": "15",
+    "react": "19",
+    "react-dom": "19",
+    "socket.io-client": "^4.8.1",
+    "typescript": "5.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tailwindcss": "^4.3.5"
   }
 }

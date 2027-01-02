@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { privacyUpdateSchema } from '../src/modules/privacy/privacy.schema';
+import { DEFAULT_PRIVACY_SETTINGS } from '../src/modules/privacy/privacy.routes';
 import { canView } from '../src/modules/privacy/privacy.service';
 import { profileUpdateSchema } from '../src/modules/users/users.schema';
 
@@ -20,6 +21,17 @@ describe('privacy rule', () => {
 });
 
 describe('input checks', () => {
+    test('new accounts begin with the most private settings', () => {
+        expect(DEFAULT_PRIVACY_SETTINGS).toEqual({
+            profileVisibility: 'NOBODY',
+            onlineVisibility: 'NOBODY',
+            lastSeen: 'NOBODY',
+            messageRequests: 'NOBODY',
+            readReceipts: false,
+            searchableByName: false,
+        });
+    });
+
     test('rejects an attempt to set another user id', () => {
         expect(privacyUpdateSchema.safeParse({ userId: 'other' }).success).toBe(false);
     });
