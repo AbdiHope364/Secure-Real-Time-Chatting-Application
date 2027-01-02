@@ -7,7 +7,7 @@ import { adminRouter } from "./modules/admin/admin.routes";
 import { AdminService } from "./modules/admin/admin.service";
 import { authRouter } from "./modules/auth/auth.routes";
 import { AuthService } from "./modules/auth/auth.service";
-import { GmailPasswordResetDelivery } from "./modules/auth/gmail-password-reset.delivery";
+import { ResendEmailDelivery } from "./modules/auth/resend-email.delivery";
 import { sessionsRouter } from "./modules/sessions/sessions.routes";
 import { privacyRouter } from "./modules/privacy/privacy.routes";
 import { reportsRouter } from "./modules/reports/reports.routes";
@@ -27,22 +27,17 @@ type AppDependencies = {
 };
 
 export function createAuthService() {
-  if (!env.GMAIL_SMTP_USER || !env.GMAIL_SMTP_APP_PASSWORD || !env.GMAIL_FROM_ADDRESS) {
+  if (!env.RESEND_API_KEY || !env.RESEND_FROM_ADDRESS) {
     return new AuthService(prisma);
   }
 
-  const delivery = new GmailPasswordResetDelivery({
-    smtpUser: env.GMAIL_SMTP_USER,
-    smtpAppPassword: env.GMAIL_SMTP_APP_PASSWORD,
-    fromAddress: env.GMAIL_FROM_ADDRESS,
+  const delivery = new ResendEmailDelivery({
+    apiKey: env.RESEND_API_KEY,
+    fromAddress: env.RESEND_FROM_ADDRESS,
     passwordResetUrl: env.PASSWORD_RESET_URL,
   });
 
-  return new AuthService(
-    prisma,
-    delivery,
-    delivery,
-  );
+  return new AuthService(prisma, delivery, delivery);
 }
 
 export function createApp(authService = createAuthService(), dependencies: AppDependencies = {}) {

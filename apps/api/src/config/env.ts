@@ -60,53 +60,29 @@ const schema = z
       .enum(["false", "1"])
       .default("false")
       .transform((value) => (value === "1" ? 1 : false)),
-    GMAIL_SMTP_USER: z.string().trim().email().max(254).optional(),
-    GMAIL_SMTP_APP_PASSWORD: z
-      .string()
-      .min(16)
-      .max(128)
-      .regex(/^\S+$/, "GMAIL_SMTP_APP_PASSWORD must not contain whitespace")
-      .optional(),
-    GMAIL_FROM_ADDRESS: z.string().trim().email().max(254).optional(),
+    RESEND_API_KEY: z.string().trim().min(1).max(256).optional(),
+    RESEND_FROM_ADDRESS: z.string().trim().min(3).max(254).optional(),
     PASSWORD_RESET_URL: z
       .string()
       .url()
       .default("http://localhost:3000/reset-password"),
   })
   .superRefine((value, context) => {
-    const smtpFields = [
-      "GMAIL_SMTP_USER",
-      "GMAIL_SMTP_APP_PASSWORD",
-      "GMAIL_FROM_ADDRESS",
-    ] as const;
-    const configuredFields = smtpFields.filter(
+    const resendFields = ["RESEND_API_KEY", "RESEND_FROM_ADDRESS"] as const;
+    const configuredFields = resendFields.filter(
       (field) => value[field] !== undefined
     );
-    const requiresSmtp = value.NODE_ENV === "production";
 
-    if (requiresSmtp || configuredFields.length > 0) {
-      for (const field of smtpFields) {
+    if (value.NODE_ENV === "production" || configuredFields.length > 0) {
+      for (const field of resendFields) {
         if (value[field] === undefined) {
           context.addIssue({
             code: z.ZodIssueCode.custom,
             path: [field],
-            message: `${field} is required when Gmail password-reset delivery is configured`,
+            message: `${field} is required when Resend email delivery is configured`,
           });
         }
       }
-    }
-
-    if (
-      value.GMAIL_SMTP_USER &&
-      value.GMAIL_FROM_ADDRESS &&
-      value.GMAIL_SMTP_USER.toLowerCase() !==
-        value.GMAIL_FROM_ADDRESS.toLowerCase()
-    ) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["GMAIL_FROM_ADDRESS"],
-        message: "GMAIL_FROM_ADDRESS must match GMAIL_SMTP_USER",
-      });
     }
 
     const resetUrl = new URL(value.PASSWORD_RESET_URL);

@@ -1,13 +1,12 @@
 import type { PrismaClient } from "@prisma/client";
 import { once } from "node:events";
 import express, { type Express, type Router } from "express";
-import nodemailer from "nodemailer";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "../src/app";
 import { AccountNotActiveError, DuplicateIdentityError, InvalidCurrentPasswordError, InvalidPasswordResetTokenError, PasswordResetInvalidationError, UsernameReservedError, AuthService } from "../src/modules/auth/auth.service";
 import { hashPassword, verifyPassword } from "../src/modules/auth/password.service";
 import { createSessionToken, hashToken } from "../src/modules/auth/session-token.service";
-import { buildPasswordResetUrl, createGmailSmtpTransport, GmailPasswordResetDelivery } from "../src/modules/auth/gmail-password-reset.delivery";
+import { buildPasswordResetUrl, ResendEmailDelivery } from "../src/modules/auth/resend-email.delivery";
 import { env, parseEnv } from "../src/config/env";
 import { loginSchema, passwordChangeSchema, passwordResetConfirmSchema, registerSchema } from "../src/modules/auth/auth.schema";
 import { privacyRouter } from "../src/modules/privacy/privacy.routes";
@@ -112,15 +111,14 @@ describe("authentication validation", () => {
   });
 });
 
-describe("Gmail password-reset delivery", () => {
+describe("Resend email delivery", () => {
   const config = {
-    smtpUser: "securechat.sender@gmail.com",
-    smtpAppPassword: "a".repeat(16),
-    fromAddress: "securechat.sender@gmail.com",
+    apiKey: "re_test_secret",
+    fromAddress: "SecureChat <onboarding@resend.dev>",
     passwordResetUrl: "https://securechat.example/reset-password?source=email&token=old-token",
   };
 
-  test("builds a reset URL with URL APIs and replaces an existing token parameter", () => {
+  test("builds a reset URL and replaces an existing token parameter", () => {
     const resetUrl = new URL(buildPasswordResetUrl(config.passwordResetUrl, "reset-token_-"));
     expect(resetUrl.origin).toBe("https://securechat.example");
     expect(resetUrl.pathname).toBe("/reset-password");
@@ -128,67 +126,66 @@ describe("Gmail password-reset delivery", () => {
     expect(resetUrl.searchParams.get("token")).toBe("reset-token_-");
   });
 
-  test("uses Gmail SMTPS and sends only reset-email content to the transport", async () => {
-    const sendMail = vi.fn().mockResolvedValue({ messageId: "message-1" });
-    const delivery = new GmailPasswordResetDelivery(config, { sendMail } as never);
-    const token = "reset-token_-";
-    await delivery.deliver({ email: "alice@example.com", token, expiresAt: new Date("2027-01-01T00:00:00.000Z") });
+  test("sends password-reset email through the Resend API", async () => {
+    const send = vi.fn().mockResolvedValue({ data: { id: "email-1" }, error: null });
+    const delivery = new ResendEmailDelivery(config, { emails: { send } } as never);
 
-    expect(sendMail).toHaveBeenCalledWith(
-      expect.objectContaining({
-        from: config.fromAddress,
-        to: "alice@example.com",
-        subject: "Reset your SecureChat password",
-        text: expect.stringContaining("https://securechat.example/reset-password?source=email&token=reset-token_-"),
-      }),
-    );
-    const [sendMailCall] = sendMail.mock.calls;
-    expect(sendMailCall).toBeDefined();
-    if (!sendMailCall) throw new Error("Expected reset email to be sent");
-    const message = sendMailCall[0];
-    expect(JSON.stringify(message)).not.toContain(config.smtpAppPassword);
-    expect(message).not.toHaveProperty("auth");
-  });
-
-  test("configures Gmail SMTP with implicit TLS on port 465", () => {
-    const createTransport = vi.spyOn(nodemailer, "createTransport");
-    createGmailSmtpTransport(config);
-    expect(createTransport).toHaveBeenCalledWith({
-      host: "smtp.gmail.com",
-      port: 465,
-      secure: true,
-      auth: { user: config.smtpUser, pass: config.smtpAppPassword },
+    await delivery.deliver({
+      email: "alice@example.com",
+      token: "reset-token_-",
+      expiresAt: new Date("2027-01-01T00:00:00.000Z"),
     });
-    createTransport.mockRestore();
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      from: config.fromAddress,
+      to: "alice@example.com",
+      subject: "Reset your SecureChat password",
+      text: expect.stringContaining(
+        "https://securechat.example/reset-password?source=email&token=reset-token_-",
+      ),
+    }));
+    expect(JSON.stringify(send.mock.calls)).not.toContain(config.apiKey);
   });
 
-  test("propagates SMTP failures so AuthService can consume the issued token", async () => {
-    const delivery = new GmailPasswordResetDelivery(config, {
-      sendMail: vi.fn().mockRejectedValue(new Error("SMTP unavailable")),
-    } as never);
-    await expect(delivery.deliver({ email: "alice@example.com", token: "reset-token_-", expiresAt: new Date() })).rejects.toThrow("SMTP unavailable");
+  test("propagates Resend API errors so AuthService can consume the issued token", async () => {
+    const send = vi.fn().mockResolvedValue({
+      data: null,
+      error: { name: "validation_error" },
+    });
+    const delivery = new ResendEmailDelivery(config, { emails: { send } } as never);
+
+    await expect(
+      delivery.deliver({
+        email: "alice@example.com",
+        token: "reset-token_-",
+        expiresAt: new Date(),
+      }),
+    ).rejects.toThrow("Resend email delivery failed: validation_error");
   });
 
-  test("sends deletion and cancellation notifications without credentials or authentication secrets", async () => {
-    const sendMail = vi.fn().mockResolvedValue({ messageId: "message-1" });
-    const delivery = new GmailPasswordResetDelivery(config, { sendMail } as never);
-    await delivery.deliverDeletionRequested({ email: "alice@example.com", deletionDueAt: new Date("2027-01-15T00:00:00.000Z") });
+  test("sends account-deletion and cancellation notifications", async () => {
+    const send = vi.fn().mockResolvedValue({ data: { id: "email-1" }, error: null });
+    const delivery = new ResendEmailDelivery(config, { emails: { send } } as never);
+
+    await delivery.deliverDeletionRequested({
+      email: "alice@example.com",
+      deletionDueAt: new Date("2027-01-15T00:00:00.000Z"),
+    });
     await delivery.deliverDeletionCancelled({ email: "alice@example.com" });
 
-    expect(sendMail).toHaveBeenNthCalledWith(1, expect.objectContaining({
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({
       to: "alice@example.com",
       subject: "Your SecureChat account deletion request",
       text: expect.stringContaining("15 Jan 2027"),
     }));
-    expect(sendMail).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({
       to: "alice@example.com",
       subject: "Your SecureChat account deletion was cancelled",
     }));
-    expect(JSON.stringify(sendMail.mock.calls)).not.toContain(config.smtpAppPassword);
   });
 });
 
-describe("Gmail environment validation", () => {
+describe("Resend environment validation", () => {
   const productionEnvironment: NodeJS.ProcessEnv = {
     NODE_ENV: "production",
     PORT: "4000",
@@ -198,26 +195,30 @@ describe("Gmail environment validation", () => {
     SESSION_TTL_HOURS: "168",
     PASSWORD_RESET_TTL_MINUTES: "30",
     TRUST_PROXY: "1",
-    GMAIL_SMTP_USER: "SecureChat.Sender@Gmail.com",
-    GMAIL_SMTP_APP_PASSWORD: "a".repeat(16),
-    GMAIL_FROM_ADDRESS: "securechat.sender@gmail.com",
+    RESEND_API_KEY: "re_test_secret",
+    RESEND_FROM_ADDRESS: "SecureChat <onboarding@resend.dev>",
     PASSWORD_RESET_URL: "https://securechat.example/reset-password",
   };
 
-  test("accepts normalized-equal Gmail sender identities", () => {
-    expect(parseEnv(productionEnvironment).GMAIL_FROM_ADDRESS).toBe("securechat.sender@gmail.com");
-  });
-
-  test("rejects a Gmail sender address that differs from the SMTP user", () => {
-    expect(() => parseEnv({ ...productionEnvironment, GMAIL_FROM_ADDRESS: "other-sender@gmail.com" })).toThrow(
-      "GMAIL_FROM_ADDRESS must match GMAIL_SMTP_USER",
+  test("accepts complete Resend configuration", () => {
+    expect(parseEnv(productionEnvironment).RESEND_FROM_ADDRESS).toBe(
+      "SecureChat <onboarding@resend.dev>",
     );
   });
 
-  test("rejects incomplete Gmail configuration in production", () => {
-    expect(() => parseEnv({ ...productionEnvironment, GMAIL_SMTP_APP_PASSWORD: undefined })).toThrow(
-      "GMAIL_SMTP_APP_PASSWORD is required when Gmail password-reset delivery is configured",
-    );
+  test("rejects incomplete Resend configuration in production", () => {
+    expect(() => parseEnv({
+      ...productionEnvironment,
+      RESEND_API_KEY: undefined,
+    })).toThrow("RESEND_API_KEY is required when Resend email delivery is configured");
+  });
+
+  test("rejects incomplete Resend configuration when only one field is set", () => {
+    expect(() => parseEnv({
+      ...productionEnvironment,
+      NODE_ENV: "development",
+      RESEND_FROM_ADDRESS: undefined,
+    })).toThrow("RESEND_FROM_ADDRESS is required when Resend email delivery is configured");
   });
 });
 
